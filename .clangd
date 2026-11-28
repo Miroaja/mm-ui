@@ -1,0 +1,4 @@
+# `make` writes build/compile_commands.json (tools/compdb.sh): the fragments,
+# tests and examples all see the generated product <mm/ui.hpp> in build/inc.
+CompileFlags:
+  CompilationDatabase: build
