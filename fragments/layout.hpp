@@ -151,11 +151,15 @@ struct layout_ext {
 struct layout_aux {
   std::vector<layout_ext> ext;
   std::vector<sizing> tracks;
-  void clear() {
-    ext.clear();
-    tracks.clear();
-  }
+  void clear();
 };
+
+#ifdef MM_UI_BODIES
+MM_UI_INLINE void layout_aux::clear() {
+  ext.clear();
+  tracks.clear();
+}
+#endif
 
 inline constexpr std::int32_t no_node = -1;
 
@@ -182,32 +186,17 @@ public:
   // node cannot want a size of its own, so it wants its content. Valid after
   // solve(). `aux` is the one given to solve().
   [[nodiscard]] static vec2 natural_size(layout_node const& n,
-                                         layout_aux const* aux = nullptr) noexcept {
-    layout_ext const* x = nullptr;
-    if (aux != nullptr && static_cast<std::uint32_t>(n.ext) < aux->ext.size()) {
-      x = &aux->ext[static_cast<std::size_t>(n.ext)];
-    }
-    return {_natural(n, x, 0), _natural(n, x, 1)};
-  }
+                                         layout_aux const* aux = nullptr) noexcept;
 
   // `scale` <= 0: no snapping. Otherwise it is rounded to the nearest N / 120.
   void solve(std::span<layout_node> nodes, rect root_area, float scale,
-             layout_aux* aux = nullptr) {
-    if (scale > 0.0F) {
-      solve(nodes, root_area, scale_from_float(scale), aux);
-    } else {
-      _solve(nodes, root_area, 0.0F, 1.0F, true, false, aux);
-    }
-  }
+             layout_aux* aux = nullptr);
 
   // Edges are rounded to the physical pixel grid of the exact scale n / d:
   // floor(v * n / d + 1/2). Ties do not depend on how a float stores the
   // scale.
   void solve(std::span<layout_node> nodes, rect root_area, scale_factor scale,
-             layout_aux* aux = nullptr) {
-    _solve(nodes, root_area, static_cast<float>(scale.numerator),
-           static_cast<float>(scale.denominator), scale.denominator == 1, true, aux);
-  }
+             layout_aux* aux = nullptr);
 
   // As above, with content that depends on the width. `height_at(index,
   // width)` gives the content height of node `index` (without padding) when
@@ -242,24 +231,7 @@ private:
   static constexpr float _hint_slack = 1.0e-4F;
 
   void _solve(std::span<layout_node> nodes, rect root_area, float num, float den,
-              bool integer, bool snap, layout_aux* aux) {
-    if (nodes.empty()) {
-      return;
-    }
-    _ext_data = aux != nullptr ? aux->ext.data() : nullptr;
-    _ext_count = aux != nullptr ? static_cast<std::uint32_t>(aux->ext.size()) : 0U;
-    _tracks = aux != nullptr ? aux->tracks.data() : nullptr;
-    _tracks_count = aux != nullptr ? aux->tracks.size() : 0U;
-    _wraps = 0;
-    for (std::uint32_t k = 0; k < _ext_count; ++k) {
-      _ext_data[k].wrap_hint = -1.0F;
-    }
-    if (_ext_count == 0U) {
-      _run<false>(nodes, root_area, num, den, integer, snap);
-    } else {
-      _run<true>(nodes, root_area, num, den, integer, snap);
-    }
-  }
+              bool integer, bool snap, layout_aux* aux);
 
   template <bool E>
   void _run(std::span<layout_node> nodes, rect root_area, float num, float den, bool integer,
@@ -339,138 +311,42 @@ private:
     }
   }
 
-  static float& _at(vec2& v, int a) noexcept { return a == 0 ? v.x : v.y; }
-  static float _at(vec2 const& v, int a) noexcept { return a == 0 ? v.x : v.y; }
-  static sizing const& _spec(layout_spec const& s, int a) noexcept {
-    return a == 0 ? s.width : s.height;
-  }
-  static float _limit(float v, float lo, float hi) noexcept {
-    return std::max(lo, std::min(v, hi));
-  }
-  static int _main_axis(axis d) noexcept { return d == axis::row ? 0 : 1; }
-  static float _margin_sum(layout_ext const* x, int a) noexcept {
-    return x == nullptr ? 0.0F : (a == 0 ? x->margin.horizontal() : x->margin.vertical());
-  }
-  static float _margin_lead(layout_ext const* x, int a) noexcept {
-    return x == nullptr ? 0.0F : (a == 0 ? x->margin.left : x->margin.top);
-  }
-  static bool _wraps_here(layout_node const& n, layout_ext const* x) noexcept {
-    return x != nullptr && x->wrap && !x->grid && n.spec.direction != axis::stack;
-  }
-  static bool _follows(layout_ext const* x, int a) noexcept {
-    return x != nullptr && x->aspect > 0.0F && a == (x->follow == aspect_follow::height ? 1 : 0);
-  }
+  static float& _at(vec2& v, int a) noexcept;
+  static float _at(vec2 const& v, int a) noexcept;
+  static sizing const& _spec(layout_spec const& s, int a) noexcept;
+  static float _limit(float v, float lo, float hi) noexcept;
+  static int _main_axis(axis d) noexcept;
+  static float _margin_sum(layout_ext const* x, int a) noexcept;
+  static float _margin_lead(layout_ext const* x, int a) noexcept;
+  static bool _wraps_here(layout_node const& n, layout_ext const* x) noexcept;
+  static bool _follows(layout_ext const* x, int a) noexcept;
   // Follower = leader * ratio.
-  static float _ratio(layout_ext const& x, int follower) noexcept {
-    auto const r = _limit(x.aspect, 1.0e-6F, 1.0e6F);
-    return follower == 1 ? 1.0F / r : r;
-  }
-  static float _follow_size(float leader, layout_ext const& x, sizing const& s, int follower) noexcept {
-    return _limit(std::min(leader * _ratio(x, follower), 1.0e30F), s.min, s.max);
-  }
+  static float _ratio(layout_ext const& x, int follower) noexcept;
+  static float _follow_size(float leader, layout_ext const& x, sizing const& s, int follower) noexcept;
 
   // Smallest size of a growing node on axis a.
-  static float _grow_min(layout_node const& n, layout_ext const* x, int a) noexcept {
-    auto const& s = _spec(n.spec, a);
-    auto base = _at(n.fit_size, a);
-    if (x != nullptr && _wraps_here(n, x) && a == _main_axis(n.spec.direction)) {
-      base = _at(x->min_size, a);
-    }
-    return std::min(s.max, std::max(s.min, base));
-  }
+  static float _grow_min(layout_node const& n, layout_ext const* x, int a) noexcept;
 
-  static float _natural(layout_node const& n, layout_ext const* x, int a) noexcept {
-    auto const& s = _spec(n.spec, a);
-    if (_follows(x, a)) {
-      return _follow_size(_natural(n, x, 1 - a), *x, s, a);
-    }
-    switch (s.kind) {
-      case size_kind::px:
-        return _limit(s.value, s.min, s.max);
-      case size_kind::fit:
-      case size_kind::percent:
-        return _limit(_at(n.fit_size, a), s.min, s.max);
-      case size_kind::grow:
-        return _grow_min(n, x, a);
-    }
-    return 0.0F;
-  }
+  static float _natural(layout_node const& n, layout_ext const* x, int a) noexcept;
 
   // Share of a child in the fit size of its parent on axis a, margin not
   // included.
-  static float _plain_contribution(layout_node const& n, layout_ext const* x, int a) noexcept {
-    auto const& s = _spec(n.spec, a);
-    switch (s.kind) {
-      case size_kind::px:
-        return _limit(s.value, s.min, s.max);
-      case size_kind::fit:
-        return _limit(_at(n.fit_size, a), s.min, s.max);
-      case size_kind::grow:
-        return _grow_min(n, x, a);
-      case size_kind::percent:
-        return 0.0F;
-    }
-    return 0.0F;
-  }
+  static float _plain_contribution(layout_node const& n, layout_ext const* x, int a) noexcept;
 
-  static float _contribution(layout_node const& n, layout_ext const* x, int a) noexcept {
-    if (_follows(x, a)) {
-      return _follow_size(_plain_contribution(n, x, 1 - a), *x, _spec(n.spec, a), a);
-    }
-    return _plain_contribution(n, x, a);
-  }
+  static float _contribution(layout_node const& n, layout_ext const* x, int a) noexcept;
 
   // Size of a node on an axis when it is not a growing child on the main
   // axis of its parent. `inner` is the inner size of the parent (minus the
   // margin of the node).
-  static float _resolve(layout_node const& n, layout_ext const* x, int a, float inner) noexcept {
-    auto const& s = _spec(n.spec, a);
-    switch (s.kind) {
-      case size_kind::px:
-        return _limit(s.value, s.min, s.max);
-      case size_kind::fit:
-        return _limit(_at(n.fit_size, a), s.min, s.max);
-      case size_kind::grow:
-        return _limit(inner, _grow_min(n, x, a), s.max);
-      case size_kind::percent:
-        return _limit(s.value * inner, s.min, s.max);
-    }
-    return 0.0F;
-  }
+  static float _resolve(layout_node const& n, layout_ext const* x, int a, float inner) noexcept;
 
   // Both sizes of a node that gets a box (stack, grid cell, floating).
-  static vec2 _resolve_xy(layout_node const& n, layout_ext const* x, vec2 inner) noexcept {
-    if (x == nullptr || !(x->aspect > 0.0F)) {
-      return {_resolve(n, x, 0, inner.x), _resolve(n, x, 1, inner.y)};
-    }
-    auto const follower = x->follow == aspect_follow::height ? 1 : 0;
-    auto const leader = 1 - follower;
-    vec2 size;
-    _at(size, leader) = _resolve(n, x, leader, _at(inner, leader));
-    _at(size, follower) = _follow_size(_at(size, leader), *x, _spec(n.spec, follower), follower);
-    return size;
-  }
+  static vec2 _resolve_xy(layout_node const& n, layout_ext const* x, vec2 inner) noexcept;
 
-  static float _align_offset(alignment mode, float free_space) noexcept {
-    switch (mode) {
-      case alignment::center:
-        return std::max(0.0F, free_space) * 0.5F;
-      case alignment::end:
-        return std::max(0.0F, free_space);
-      case alignment::start:
-      case alignment::space_between:
-        return 0.0F;
-    }
-    return 0.0F;
-  }
+  static float _align_offset(alignment mode, float free_space) noexcept;
 
   // The gap between items, with the free space shared out for space_between.
-  static float _spread(alignment mode, float gap, float leftover, std::size_t items) noexcept {
-    if (mode == alignment::space_between && items > 1U && leftover > 0.0F) {
-      return gap + leftover / static_cast<float>(items - 1U);
-    }
-    return gap;
-  }
+  static float _spread(alignment mode, float gap, float leftover, std::size_t items) noexcept;
 
   // A non-floating child in a box (stack, grid cell): the margin is inside
   // the box.
@@ -981,18 +857,9 @@ private:
 
   // Grid ---------------------------------------------------------------------------
 
-  static std::size_t _track_count(layout_ext const& x, int a) noexcept {
-    return a == 0 ? std::max<std::size_t>(1U, x.columns_count) : x.rows_count;
-  }
+  static std::size_t _track_count(layout_ext const& x, int a) noexcept;
 
-  sizing _track_spec(layout_ext const& x, int a, std::size_t t) const noexcept {
-    auto const count = a == 0 ? x.columns_count : x.rows_count;
-    auto const first = a == 0 ? x.columns_first : x.rows_first;
-    if (t < count && static_cast<std::size_t>(first) + t < _tracks_count) {
-      return _tracks[static_cast<std::size_t>(first) + t];
-    }
-    return a == 0 ? grow() : x.auto_row;
-  }
+  sizing _track_spec(layout_ext const& x, int a, std::size_t t) const noexcept;
 
   // Puts the flow children in cells, row by row.
   template <bool E>
@@ -1052,19 +919,7 @@ private:
     }
   }
 
-  static float _track_base(sizing const& s, float content, float avail) noexcept {
-    switch (s.kind) {
-      case size_kind::px:
-        return _limit(s.value, s.min, s.max);
-      case size_kind::fit:
-        return _limit(content, s.min, s.max);
-      case size_kind::grow:
-        return std::min(s.max, std::max(s.min, content));
-      case size_kind::percent:
-        return avail < 0.0F ? 0.0F : _limit(s.value * avail, s.min, s.max);
-    }
-    return 0.0F;
-  }
+  static float _track_base(sizing const& s, float content, float avail) noexcept;
 
   // Sizes of the tracks on axis a in _col_size or _row_size. `avail` < 0:
   // the size of the grid is not known (fit size).
@@ -1173,12 +1028,8 @@ private:
   }
 
   // While the children are placed, target.w and target.h hold the size.
-  static float& _at_target_size(layout_node& n, int a) noexcept {
-    return a == 0 ? n.target.w : n.target.h;
-  }
-  static float _at_target_size(layout_node const& n, int a) noexcept {
-    return a == 0 ? n.target.w : n.target.h;
-  }
+  static float& _at_target_size(layout_node& n, int a) noexcept;
+  static float _at_target_size(layout_node const& n, int a) noexcept;
 
   // Flexbox free space distribution (base size 0). Each item has a weight and
   // limits; `store(item, size)` is called once for each.
@@ -1200,12 +1051,13 @@ private:
         }
         return;
       }
-      auto const rate = remaining / weight;
+      // remaining * (w / total), not (remaining / total) * w: the rate overflows for a tiny total
+      auto const total = weight;
       auto violation = 0.0F;
       for (std::size_t k = 0; k < items.size(); ++k) {
         if (_frozen[k] == 0) {
           auto const& item = items[k];
-          auto const proposed = rate * item.weight;
+          auto const proposed = remaining * (item.weight / total);
           violation += _limit(proposed, item.lo, item.hi) - proposed;
         }
       }
@@ -1215,7 +1067,7 @@ private:
           continue;
         }
         auto const& item = items[k];
-        auto const proposed = rate * item.weight;
+        auto const proposed = remaining * (item.weight / total);
         auto const freeze = violation > 0.0F ? proposed < item.lo
                             : violation < 0.0F ? proposed > item.hi
                                                : true;
@@ -1266,5 +1118,252 @@ private:
   std::vector<float> _line_cross;
   std::vector<std::pair<std::size_t, std::size_t>> _lines;
 };
+
+#ifdef MM_UI_BODIES
+MM_UI_INLINE auto layout_solver::natural_size(layout_node const& n, layout_aux const* aux) noexcept -> vec2 {
+  layout_ext const* x = nullptr;
+  if (aux != nullptr && static_cast<std::uint32_t>(n.ext) < aux->ext.size()) {
+    x = &aux->ext[static_cast<std::size_t>(n.ext)];
+  }
+  return {_natural(n, x, 0), _natural(n, x, 1)};
+}
+
+MM_UI_INLINE void layout_solver::solve(
+    std::span<layout_node> nodes,
+    rect root_area,
+    float scale,
+    layout_aux* aux) {
+  if (scale > 0.0F) {
+    solve(nodes, root_area, scale_from_float(scale), aux);
+  } else {
+    _solve(nodes, root_area, 0.0F, 1.0F, true, false, aux);
+  }
+}
+
+MM_UI_INLINE void layout_solver::solve(
+    std::span<layout_node> nodes,
+    rect root_area,
+    scale_factor scale,
+    layout_aux* aux) {
+  _solve(nodes, root_area, static_cast<float>(scale.numerator),
+         static_cast<float>(scale.denominator), scale.denominator == 1, true, aux);
+}
+
+MM_UI_INLINE void layout_solver::_solve(
+    std::span<layout_node> nodes,
+    rect root_area,
+    float num,
+    float den,
+    bool integer,
+    bool snap,
+    layout_aux* aux) {
+  if (nodes.empty()) {
+    return;
+  }
+  _ext_data = aux != nullptr ? aux->ext.data() : nullptr;
+  _ext_count = aux != nullptr ? static_cast<std::uint32_t>(aux->ext.size()) : 0U;
+  _tracks = aux != nullptr ? aux->tracks.data() : nullptr;
+  _tracks_count = aux != nullptr ? aux->tracks.size() : 0U;
+  _wraps = 0;
+  for (std::uint32_t k = 0; k < _ext_count; ++k) {
+    _ext_data[k].wrap_hint = -1.0F;
+  }
+  if (_ext_count == 0U) {
+    _run<false>(nodes, root_area, num, den, integer, snap);
+  } else {
+    _run<true>(nodes, root_area, num, den, integer, snap);
+  }
+}
+
+MM_UI_INLINE float& layout_solver::_at(vec2& v, int a) noexcept { return a == 0 ? v.x : v.y; }
+
+MM_UI_INLINE float layout_solver::_at(vec2 const& v, int a) noexcept { return a == 0 ? v.x : v.y; }
+
+MM_UI_INLINE auto layout_solver::_spec(layout_spec const& s, int a) noexcept -> sizing const& {
+  return a == 0 ? s.width : s.height;
+}
+
+MM_UI_INLINE float layout_solver::_limit(float v, float lo, float hi) noexcept {
+  return std::max(lo, std::min(v, hi));
+}
+
+MM_UI_INLINE int layout_solver::_main_axis(axis d) noexcept { return d == axis::row ? 0 : 1; }
+
+MM_UI_INLINE float layout_solver::_margin_sum(layout_ext const* x, int a) noexcept {
+  return x == nullptr ? 0.0F : (a == 0 ? x->margin.horizontal() : x->margin.vertical());
+}
+
+MM_UI_INLINE float layout_solver::_margin_lead(layout_ext const* x, int a) noexcept {
+  return x == nullptr ? 0.0F : (a == 0 ? x->margin.left : x->margin.top);
+}
+
+MM_UI_INLINE bool layout_solver::_wraps_here(layout_node const& n, layout_ext const* x) noexcept {
+  return x != nullptr && x->wrap && !x->grid && n.spec.direction != axis::stack;
+}
+
+MM_UI_INLINE bool layout_solver::_follows(layout_ext const* x, int a) noexcept {
+  return x != nullptr && x->aspect > 0.0F && a == (x->follow == aspect_follow::height ? 1 : 0);
+}
+
+MM_UI_INLINE float layout_solver::_ratio(layout_ext const& x, int follower) noexcept {
+  auto const r = _limit(x.aspect, 1.0e-6F, 1.0e6F);
+  return follower == 1 ? 1.0F / r : r;
+}
+
+MM_UI_INLINE float layout_solver::_follow_size(
+    float leader,
+    layout_ext const& x,
+    sizing const& s,
+    int follower) noexcept {
+  return _limit(std::min(leader * _ratio(x, follower), 1.0e30F), s.min, s.max);
+}
+
+MM_UI_INLINE float layout_solver::_grow_min(layout_node const& n, layout_ext const* x, int a) noexcept {
+  auto const& s = _spec(n.spec, a);
+  auto base = _at(n.fit_size, a);
+  if (x != nullptr && _wraps_here(n, x) && a == _main_axis(n.spec.direction)) {
+    base = _at(x->min_size, a);
+  }
+  return std::min(s.max, std::max(s.min, base));
+}
+
+MM_UI_INLINE float layout_solver::_natural(layout_node const& n, layout_ext const* x, int a) noexcept {
+  auto const& s = _spec(n.spec, a);
+  if (_follows(x, a)) {
+    return _follow_size(_natural(n, x, 1 - a), *x, s, a);
+  }
+  switch (s.kind) {
+    case size_kind::px:
+      return _limit(s.value, s.min, s.max);
+    case size_kind::fit:
+    case size_kind::percent:
+      return _limit(_at(n.fit_size, a), s.min, s.max);
+    case size_kind::grow:
+      return _grow_min(n, x, a);
+  }
+  return 0.0F;
+}
+
+MM_UI_INLINE float layout_solver::_plain_contribution(
+    layout_node const& n,
+    layout_ext const* x,
+    int a) noexcept {
+  auto const& s = _spec(n.spec, a);
+  switch (s.kind) {
+    case size_kind::px:
+      return _limit(s.value, s.min, s.max);
+    case size_kind::fit:
+      return _limit(_at(n.fit_size, a), s.min, s.max);
+    case size_kind::grow:
+      return _grow_min(n, x, a);
+    case size_kind::percent:
+      return 0.0F;
+  }
+  return 0.0F;
+}
+
+MM_UI_INLINE float layout_solver::_contribution(layout_node const& n, layout_ext const* x, int a) noexcept {
+  if (_follows(x, a)) {
+    return _follow_size(_plain_contribution(n, x, 1 - a), *x, _spec(n.spec, a), a);
+  }
+  return _plain_contribution(n, x, a);
+}
+
+MM_UI_INLINE float layout_solver::_resolve(
+    layout_node const& n,
+    layout_ext const* x,
+    int a,
+    float inner) noexcept {
+  auto const& s = _spec(n.spec, a);
+  switch (s.kind) {
+    case size_kind::px:
+      return _limit(s.value, s.min, s.max);
+    case size_kind::fit:
+      return _limit(_at(n.fit_size, a), s.min, s.max);
+    case size_kind::grow:
+      return _limit(inner, _grow_min(n, x, a), s.max);
+    case size_kind::percent:
+      return _limit(s.value * inner, s.min, s.max);
+  }
+  return 0.0F;
+}
+
+MM_UI_INLINE auto layout_solver::_resolve_xy(
+    layout_node const& n,
+    layout_ext const* x,
+    vec2 inner) noexcept -> vec2 {
+  if (x == nullptr || !(x->aspect > 0.0F)) {
+    return {_resolve(n, x, 0, inner.x), _resolve(n, x, 1, inner.y)};
+  }
+  auto const follower = x->follow == aspect_follow::height ? 1 : 0;
+  auto const leader = 1 - follower;
+  vec2 size;
+  _at(size, leader) = _resolve(n, x, leader, _at(inner, leader));
+  _at(size, follower) = _follow_size(_at(size, leader), *x, _spec(n.spec, follower), follower);
+  return size;
+}
+
+MM_UI_INLINE float layout_solver::_align_offset(alignment mode, float free_space) noexcept {
+  switch (mode) {
+    case alignment::center:
+      return std::max(0.0F, free_space) * 0.5F;
+    case alignment::end:
+      return std::max(0.0F, free_space);
+    case alignment::start:
+    case alignment::space_between:
+      return 0.0F;
+  }
+  return 0.0F;
+}
+
+MM_UI_INLINE float layout_solver::_spread(
+    alignment mode,
+    float gap,
+    float leftover,
+    std::size_t items) noexcept {
+  if (mode == alignment::space_between && items > 1U && leftover > 0.0F) {
+    return gap + leftover / static_cast<float>(items - 1U);
+  }
+  return gap;
+}
+
+MM_UI_INLINE std::size_t layout_solver::_track_count(layout_ext const& x, int a) noexcept {
+  return a == 0 ? std::max<std::size_t>(1U, x.columns_count) : x.rows_count;
+}
+
+MM_UI_INLINE auto layout_solver::_track_spec(
+    layout_ext const& x,
+    int a,
+    std::size_t t) const noexcept -> sizing {
+  auto const count = a == 0 ? x.columns_count : x.rows_count;
+  auto const first = a == 0 ? x.columns_first : x.rows_first;
+  if (t < count && static_cast<std::size_t>(first) + t < _tracks_count) {
+    return _tracks[static_cast<std::size_t>(first) + t];
+  }
+  return a == 0 ? grow() : x.auto_row;
+}
+
+MM_UI_INLINE float layout_solver::_track_base(sizing const& s, float content, float avail) noexcept {
+  switch (s.kind) {
+    case size_kind::px:
+      return _limit(s.value, s.min, s.max);
+    case size_kind::fit:
+      return _limit(content, s.min, s.max);
+    case size_kind::grow:
+      return std::min(s.max, std::max(s.min, content));
+    case size_kind::percent:
+      return avail < 0.0F ? 0.0F : _limit(s.value * avail, s.min, s.max);
+  }
+  return 0.0F;
+}
+
+MM_UI_INLINE float& layout_solver::_at_target_size(layout_node& n, int a) noexcept {
+  return a == 0 ? n.target.w : n.target.h;
+}
+
+MM_UI_INLINE float layout_solver::_at_target_size(layout_node const& n, int a) noexcept {
+  return a == 0 ? n.target.w : n.target.h;
+}
+#endif
 
 }  // namespace mm::ui

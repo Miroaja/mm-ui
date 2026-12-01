@@ -8,6 +8,21 @@
 
 #include <mm/rational.hpp>
 
+// MM_UI_HEADER_ONLY: every function is inline (no setup). MM_UI_IMPLEMENTATION in
+// exactly one source file: that file holds the function bodies, all other files
+// see declarations only. With neither macro the program does not link.
+#if defined(MM_UI_HEADER_ONLY) && defined(MM_UI_IMPLEMENTATION)
+#error "define MM_UI_HEADER_ONLY or MM_UI_IMPLEMENTATION, not both"
+#endif
+#if defined(MM_UI_HEADER_ONLY) || defined(MM_UI_IMPLEMENTATION)
+#define MM_UI_BODIES
+#endif
+#if defined(MM_UI_HEADER_ONLY)
+#define MM_UI_INLINE inline
+#else
+#define MM_UI_INLINE
+#endif
+
 namespace mm::ui {
 
 inline constexpr float infinity = std::numeric_limits<float>::infinity();
@@ -123,6 +138,10 @@ namespace detail {
 
 [[nodiscard]] constexpr bool same_bits(float a, float b) noexcept {
   return std::bit_cast<std::uint32_t>(a) == std::bit_cast<std::uint32_t>(b);
+}
+
+[[nodiscard]] constexpr bool same_bits(double a, double b) noexcept {
+  return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b);
 }
 
 [[nodiscard]] constexpr bool same_bits(rect a, rect b) noexcept {

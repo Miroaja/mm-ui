@@ -2,6 +2,8 @@
 // against a software reference: the pixels that differ between two frames
 // drawn in painter's order must all lie in the damage.
 
+#include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -26,6 +28,10 @@ struct shape_spec {
   color fill;
   float radius{0.0F};
   bool shadow{false};
+  rect clip{};  // empty: no clip
+  float clip_radius{0.0F};
+  bool gradient{false};
+  float angle{0.0F};
 };
 
 draw_list build(std::vector<shape_spec> const& shapes) {
@@ -34,7 +40,18 @@ draw_list build(std::vector<shape_spec> const& shapes) {
     if (s.shadow) {
       list.add_shadow(s.area, {0.0F, 2.0F}, 6.0F, {0.0F, 0.0F, 0.0F, 0.4F}, s.radius);
     }
-    list.add_shape(s.area, s.fill, {0.0F, 0.0F, 0.0F, 0.0F}, 0.0F, s.radius);
+    if (!s.clip.empty()) {
+      list.push_clip(s.clip, s.clip_radius);
+    }
+    if (s.gradient) {
+      list.add_gradient_shape(s.area, {.from = s.fill, .to = {1.0F, 1.0F, 1.0F, 1.0F}, .angle = s.angle},
+                              {0.0F, 0.0F, 0.0F, 0.0F}, 0.0F, s.radius);
+    } else {
+      list.add_shape(s.area, s.fill, {0.0F, 0.0F, 0.0F, 0.0F}, 0.0F, s.radius);
+    }
+    if (!s.clip.empty()) {
+      list.pop_clip();
+    }
   }
   return list;
 }
@@ -175,7 +192,11 @@ std::vector<std::uint64_t> raster(draw_list const& list, float scale, int width,
       }
       auto const& style = list.style_of(item);
       std::uint64_t code = 1469598103934665603ULL;
-      for (auto const word : {style.fill, style.border_color, item.uv0, item.uv1, static_cast<std::uint32_t>(command.texture)}) {
+      for (auto const word : {style.fill, style.border_color, item.uv0, item.uv1, item.reserved,
+                              static_cast<std::uint32_t>(command.texture),
+                              std::bit_cast<std::uint32_t>(command.round_radius),
+                              std::bit_cast<std::uint32_t>(command.round_box.x), std::bit_cast<std::uint32_t>(command.round_box.y),
+                              std::bit_cast<std::uint32_t>(command.round_box.w), std::bit_cast<std::uint32_t>(command.round_box.h)}) {
         code = (code ^ word) * 1099511628211ULL;
       }
       code = (code ^ std::bit_cast<std::uint32_t>(style.radius)) * 1099511628211ULL;
@@ -207,16 +228,89 @@ struct rng {
 
 shape_spec random_shape(rng& r) {
   static constexpr color palette[] = {{1, 0, 0, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}, {1, 1, 0, 1}, {0.5F, 0.5F, 0.5F, 0.5F}};
-  return {{r.unit() * 180.0F, r.unit() * 80.0F, 2.0F + r.unit() * 60.0F, 2.0F + r.unit() * 40.0F}, palette[r.below(5)],
-          r.unit() * 6.0F, r.below(4) == 0};
+  shape_spec shape{{r.unit() * 180.0F, r.unit() * 80.0F, 2.0F + r.unit() * 60.0F, 2.0F + r.unit() * 40.0F}, palette[r.below(5)],
+                   r.unit() * 6.0F, r.below(4) == 0};
+  if (r.below(3) == 0) {
+    shape.clip = {shape.area.x + r.unit() * 10.0F - 5.0F, shape.area.y + r.unit() * 10.0F - 5.0F, 8.0F + r.unit() * 50.0F,
+                  8.0F + r.unit() * 30.0F};
+    shape.clip_radius = r.below(3) == 0 ? 0.0F : 1.0F + r.unit() * 12.0F;
+  }
+  if (r.below(4) == 0) {
+    shape.gradient = true;
+    shape.angle = r.unit() * 6.0F;
+  }
+  return shape;
 }
 
 // Many random pairs of frames: every pixel that differs lies in the damage.
+void test_segments() {
+  damage_tracker t;
+  draw_list a;
+  a.add_segment({10.0F, 10.0F}, {100.0F, 10.0F}, 2.0F, {1, 0, 0, 1});
+  (void)feed(t, a);
+  draw_list same;
+  same.add_segment({10.0F, 10.0F}, {100.0F, 10.0F}, 2.0F, {1, 0, 0, 1});
+  check(feed(t, same).none, "damage: the same segment is no damage");
+  draw_list moved;
+  moved.add_segment({10.0F, 10.0F}, {100.0F, 60.0F}, 2.0F, {1, 0, 0, 1});
+  auto const r = feed(t, moved);
+  check(!r.none && !r.full && r.box.h >= 50 && r.box.w >= 90, "damage: a moved end point damages the old and the new box");
+  draw_list thicker;
+  thicker.add_segment({10.0F, 10.0F}, {100.0F, 60.0F}, 6.0F, {1, 0, 0, 1});
+  check(!feed(t, thicker).none, "damage: a thicker segment is damage");
+  draw_list recoloured;
+  recoloured.add_segment({10.0F, 10.0F}, {100.0F, 60.0F}, 6.0F, {0, 1, 0, 1});
+  check(!feed(t, recoloured).none, "damage: a colour change is damage");
+}
+
+void test_round_and_gradient() {
+  auto frame = [](float clip_radius, float angle, bool gradient) {
+    shape_spec spec{{20, 20, 60, 40}, {1, 0, 0, 1}, 4.0F, false, {10, 10, 80, 60}, clip_radius, gradient, angle};
+    return build({spec});
+  };
+  {
+    damage_tracker t;
+    (void)feed(t, frame(0.0F, 0.0F, false));
+    check(feed(t, frame(0.0F, 0.0F, false)).none, "damage: the same plain clip, none");
+    auto const r = feed(t, frame(8.0F, 0.0F, false));
+    check(!r.none && !r.full, "damage: a clip that becomes rounded is damage");
+    check(feed(t, frame(8.0F, 0.0F, false)).none, "damage: the same rounded clip, none");
+    check(!feed(t, frame(9.0F, 0.0F, false)).none, "damage: another clip radius is damage");
+  }
+  {
+    damage_tracker t;
+    (void)feed(t, frame(0.0F, 0.5F, true));
+    check(feed(t, frame(0.0F, 0.5F, true)).none, "damage: the same gradient, none");
+    check(!feed(t, frame(0.0F, 0.9F, true)).none, "damage: another gradient angle is damage");
+    check(!feed(t, frame(0.0F, 0.9F, false)).none, "damage: a gradient that becomes a fill is damage");
+  }
+}
+
+void test_round_box_inside_scissor() {
+  // The scissor is the same (an outer clip), only the rounded box moves.
+  auto frame = [](float x) {
+    draw_list list;
+    list.push_clip({0, 0, 60, 60});
+    list.push_clip({x, -20, 200, 200}, 10.0F);
+    list.add_shape({10, 10, 40, 40}, {1, 0, 0, 1}, {0, 0, 0, 0}, 0.0F, 0.0F);
+    return list;
+  };
+  damage_tracker t;
+  (void)feed(t, frame(-20.0F));
+  check(feed(t, frame(-20.0F)).none, "damage: the same rounded box, none");
+  check(!feed(t, frame(-10.0F)).none, "damage: another rounded box with the same scissor is damage");
+}
+
 void test_property() {
   rng r;
+  auto const* scale_text = std::getenv("MM_UI_FUZZ_SCALE");
+  auto const rounds = 3000 * std::max(1, scale_text != nullptr ? std::atoi(scale_text) : 1);
+  if (auto const* offset_text = std::getenv("MM_UI_FUZZ_OFFSET"); offset_text != nullptr) {
+    r.state ^= (std::strtoull(offset_text, nullptr, 10) + 1U) * 0xd1b54a32d192ed03ULL;
+  }
   auto trials = 0;
   auto partial = 0;
-  for (auto round = 0; round < 3000; ++round) {
+  for (auto round = 0; round < rounds; ++round) {
     auto const scale = round % 3 == 0 ? 2.0F : (round % 3 == 1 ? 1.5F : 1.0F);
     auto const width = static_cast<int>(std::ceil(window.x * scale));
     auto const height = static_cast<int>(std::ceil(window.y * scale));
@@ -230,7 +324,7 @@ void test_property() {
                          {0, 0, 0, 1});
     for (auto step = 0; step < 4; ++step) {
       auto next = frame;
-      switch (r.below(6)) {
+      switch (r.below(8)) {
         case 0: next[static_cast<std::size_t>(r.below(static_cast<int>(next.size())))] = random_shape(r); break;
         case 1: next.insert(next.begin() + r.below(static_cast<int>(next.size()) + 1), random_shape(r)); break;
         case 2:
@@ -244,6 +338,20 @@ void test_property() {
           auto& s = next[static_cast<std::size_t>(r.below(static_cast<int>(next.size())))];
           s.area.x += r.unit() * 20.0F - 10.0F;
           s.area.w = std::max(1.0F, s.area.w + r.unit() * 6.0F - 3.0F);
+          break;
+        }
+        case 5: {
+          auto& s = next[static_cast<std::size_t>(r.below(static_cast<int>(next.size())))];
+          if (s.clip.empty()) {
+            s.clip = {s.area.x + 2.0F, s.area.y + 2.0F, std::max(4.0F, s.area.w - 4.0F), std::max(4.0F, s.area.h - 4.0F)};
+          }
+          s.clip_radius = 1.0F + r.unit() * 12.0F;
+          break;
+        }
+        case 6: {
+          auto& s = next[static_cast<std::size_t>(r.below(static_cast<int>(next.size())))];
+          s.gradient = true;
+          s.angle = r.unit() * 6.0F;
           break;
         }
         default: break;  // no change
@@ -274,7 +382,7 @@ void test_property() {
       before = std::move(after);
     }
   }
-  check(trials == 12000 && partial > 6000, "damage property: most pairs have a partial damage (the test is not trivial)");
+  check(trials == rounds * 4 && partial > rounds * 2, "damage property: most pairs have a partial damage (the test is not trivial)");
   std::printf("damage property: %d pairs, %d partial\n", trials, partial);
 }
 
@@ -282,6 +390,9 @@ void test_property() {
 
 int main() {
   test_cases();
+  test_segments();
+  test_round_and_gradient();
+  test_round_box_inside_scissor();
   test_property();
   if (g_failures == 0) {
     std::puts("damage tests passed");

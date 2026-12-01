@@ -129,7 +129,7 @@ void test_pointer_regions() {
     });
   }
   std::vector<rect> regions;
-  ui.pointer_regions(regions);
+  ui.host().pointer_regions(regions);
   check(regions.size() == 1U, "pointer regions: only the nodes that take the pointer");
   check(regions.size() == 1U && std::abs(regions[0].x - 40.0F) < 0.01F && std::abs(regions[0].w - 50.0F) < 0.01F &&
           std::abs(regions[0].h - 20.0F) < 0.01F,

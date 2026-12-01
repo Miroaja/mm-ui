@@ -12,6 +12,11 @@ runtime=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}
 work=$(mktemp -d)
 failed=0
 sway_pid=
+# Windows of this app id that the real session had before (a demo that the user runs is not a stray).
+: > "$work/known"
+if command -v hyprctl >/dev/null 2>&1 && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+  WAYLAND_DISPLAY= hyprctl clients 2>/dev/null | awk '/^Window /{w=$0} /class: mm-ui/{print w}' | sort > "$work/known"
+fi
 
 cleanup() {
   if [ -n "$sway_pid" ]; then
@@ -78,6 +83,8 @@ expect() {
 expect "pixel check"                  "matches the theme"                               "$BUILD/probe" --verify
 expect "two windows draw"             "exit-ok"                                         sh -c "$BUILD/probe --windows 2 --frames 20 >/dev/null && echo exit-ok"
 expect "window opened and closed by the loop" "spawned=1 child frames=10 child open=0 windows left=1" "$BUILD/probe" --spawn --frames 40
+expect "fake file dialog answers once, duplicate refused" "started=1 duplicate refused=1" "$BUILD/probe" --file-dialog --seconds 1
+expect "pane place kept between runs" "layout-kept" sh -c "$BUILD/probe --pane-at 100 80 --layout-file $work/layouts.txt --frames 8 >/dev/null; $BUILD/probe --pane-at 10 10 --layout-file $work/layouts.txt --frames 8 >/dev/null; head -1 $work/layouts.txt | grep -q mm-layouts && grep -q ' 100 80 ' $work/layouts.txt && echo layout-kept"
 expect "pane torn off, window closed" "tear: windows after the drag=2, after closing the new window=1" "$BUILD/probe" --tear --frames 40
 expect "pane torn off, double click"  "tear: windows after the drag=2, after closing the new window=1" "$BUILD/probe" --tear --redock --frames 40
 expect "fit window"                   "alpha=1"                                         "$BUILD/probe" --fit --frames 10 --log-frames
@@ -216,6 +223,39 @@ if [ -x "$BUILD/vk" ] && [ -x "$BUILD/vp" ]; then
 else
   echo "  skip  layer keys (build/vk or build/vp is not built)"
 fi
+# A context menu 4 units from the corner of its window does not fit: it is an
+# OS popup window (xdg_popup, get_popup in the protocol), the compositor keeps
+# it on the display, and it closes on an item, Escape, or a press in the parent.
+# The item is clicked with the virtual pointer (the popup sits at the corner of
+# the output). Needs build/vk and build/vp.
+if [ -x "$BUILD/vk" ] && [ -x "$BUILD/vp" ]; then
+  popup_test() {  # NAME, action, what the log must have
+    WAYLAND_DEBUG=client "$BUILD/probe" --popup-os --seconds 6 > "$work/popup.log" 2>&1 &
+    popup_pid=$!
+    sleep 2
+    case "$2" in
+      escape) "$BUILD/vk" Escape > /dev/null 2>&1 ;;
+      outside) "$BUILD/vp" drag 300 300 300 300 > /dev/null 2>&1 ;;
+      item) "$BUILD/vp" drag 1200 722 1200 722 > /dev/null 2>&1 ;;
+    esac
+    wait "$popup_pid"
+    if grep -qE "Validation (Error|Warning)|VUID-" "$work/popup.log"; then
+      echo "  FAIL  os popup, $1 (validation layer)"; failed=$((failed + 1))
+    elif ! grep -q "get_popup" "$work/popup.log"; then
+      echo "  FAIL  os popup, $1: no xdg_popup in the protocol"; failed=$((failed + 1))
+    elif grep -q "popup: windows while open=2" "$work/popup.log" && grep -q "$3" "$work/popup.log" &&
+         grep -q "popup: windows after close=1" "$work/popup.log"; then
+      echo "  pass  os popup, $1"
+    else
+      echo "  FAIL  os popup, $1: wanted $3"; grep "popup:" "$work/popup.log" | sed 's/^/        /'; failed=$((failed + 1))
+    fi
+  }
+  popup_test "item click closes it" item "popup: closed item='one'"
+  popup_test "Escape closes it" escape "popup: closed item=''"
+  popup_test "a press in the parent closes it" outside "popup: closed item=''"
+else
+  echo "  skip  os popup (build/vk or build/vp is not built)"
+fi
 # A card is dragged onto the dock space of its window by a drag of the window
 # system (wl_data_device, MM_UI_DND): the compositor tells the window where the
 # pointer is, so the preview shows and the drop docks the panel. Needs build/vp
@@ -243,6 +283,36 @@ walk(json.load(sys.stdin))')
     fi
   }
   card_test "on the dock space docks the panel" 200 400 "card: windows=1 panels in the tree=1"
+  # A panel that can change windows: the card of window 1 dropped on the dock
+  # space of window 2 (the panel moves to its tree).
+  card_share_test() {
+    "$BUILD/probe" --card-share --windows 2 --seconds 14 > "$work/share.log" 2>&1 &
+    share_pid=$!
+    sleep 5
+    points=$(swaymsg -t get_tree | python3 -I -c '
+import json,sys
+card = target = None
+def walk(n):
+    global card, target
+    if n.get("name") == "tools" and n.get("type") == "floating_con":
+        r = n["rect"]; card = (r["x"] + r["width"] // 2, r["y"] + 19)
+    if n.get("name") == "probe 2":
+        r = n["rect"]; target = (r["x"] + r["width"] // 2, r["y"] + r["height"] // 2)
+    for c in n.get("nodes", []) + n.get("floating_nodes", []):
+        walk(c)
+walk(json.load(sys.stdin))
+if card and target: print(*card, *target)')
+    # shellcheck disable=SC2086
+    "$BUILD/vp" drag $points > /dev/null 2>&1
+    wait "$share_pid"
+    result=$(grep -o "share: windows=[0-9]* panels in the first=[-0-9]* in the second=[-0-9]*" "$work/share.log" | tail -1)
+    if [ "$result" = "share: windows=2 panels in the first=0 in the second=1" ]; then
+      echo "  pass  card drop, on the dock space of another window moves the panel"
+    else
+      echo "  FAIL  card drop in another window: '$result' (points '$points')"; failed=$((failed + 1))
+    fi
+  }
+  card_share_test
 else
   echo "  skip  card drop (build/vp is not built)"
 fi
@@ -389,6 +459,8 @@ expect "mask: content after the first masked node, node content" "blur mixed: re
 expect "z order: the same scene"      "blur mixed: red under B r-g=233"                 "$BUILD/probe" --blur --blur-mixed --verify
 expect "transparent window, mask: glass replaces the scene" "blur alpha: inside=128 outside=128" "$BUILD/probe" --blur=mask --blur-alpha --card --verify
 expect "transparent window, z order: glass replaces the scene" "blur alpha: inside=128 outside=128" "$BUILD/probe" --blur --blur-alpha --card --verify
+expect "rounded clip: the child does not poke out of a rounded pane" "rounded clip: outside corner=0 inside corner r=255 g=0 middle r=255 far=0 scroll corner=0 scroll row b=255 r=0 edge r=108" "$BUILD/probe" --rounded-clip --verify
+expect "gradients: two stops, premultiplied fade, three stops" "gradient: start r=253 b=2 end b=253 r=2 middle r=127 b=128 fade r=127 b=0 top g=255 r=223 centre g=255 r=0 bottom g=29 corner=0" "$BUILD/probe" --gradient --verify
 # A resize storm with blur on (floating window resized by the compositor, both
 # modes): no validation message (expect checks), no crash, memory does not grow.
 storm() {
@@ -468,7 +540,7 @@ fi
 
 # Nothing may have reached a real session.
 if command -v hyprctl >/dev/null 2>&1 && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
-  stray=$(WAYLAND_DISPLAY= hyprctl clients 2>/dev/null | grep -E 'title: (probe|mm::ui|pane|child|tint|log)' | head -3)
+  stray=$(WAYLAND_DISPLAY= hyprctl clients 2>/dev/null | awk '/^Window /{w=$0} /class: mm-ui/{print w}' | sort | comm -23 - "$work/known" | head -3)
   if [ -n "$stray" ]; then
     echo "  FAIL  windows reached the Hyprland session: $stray"; failed=$((failed + 1))
   else

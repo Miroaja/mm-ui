@@ -26,8 +26,9 @@ namespace mm::ui {
 // with it. sync() runs before the render pass (it records copies).
 template <gfx::backend be> class atlas_texture {
 public:
+  template <class atlas_type>
   [[nodiscard]] gfx::result<void> sync(gfx::context<be>& ctx, gfx::transaction<be>& tx,
-                                       glyph_atlas& atlas) {
+                                       atlas_type& atlas) {
     auto const width = static_cast<std::uint32_t>(atlas.width());
     auto const height = static_cast<std::uint32_t>(atlas.height());
     if (!_image.has_value() || atlas.generation() != _generation) {
@@ -144,6 +145,8 @@ public:
 
   // The atlas image that `glyph_texture` quads sample (see atlas_texture).
   void set_glyph_image(typename be::image_handle image) { _glyph_image = image; }
+  // The image atlas that `image_texture` quads sample.
+  void set_image_image(typename be::image_handle image) { _image_image = image; }
 
   // Copies the draw list to the buffers of frame slot `slot` and records the
   // draws in `pass`. `slot` is the index from gfx::frame_ring::begin().
@@ -277,6 +280,14 @@ private:
     std::size_t style_capacity{0};
   };
 
+  // The rounded clip of the main fragment shader (push constant offset 32,
+  // clear of the glass push): centre and half size in pixels, radius (0: none).
+  struct clip_push {
+    std::array<float, 4> box;
+    float radius;
+  };
+  static constexpr std::uint32_t clip_push_offset = 32;
+
   struct glass_push {
     std::array<float, 2> scale;
     std::array<float, 2> translate;
@@ -362,9 +373,11 @@ private:
         .bind_buffer({.slot = 1, .binding_type = gfx::binding_kind::storage_buffer, .buffer = s.styles->get(),
                       .size = list.styles().size_bytes()})
         .set_viewport({.area = {.width = width, .height = height}})
-        .push(constants);
+        .push(constants)
+        .push(clip_push{{0.0F, 0.0F, 0.0F, 0.0F}, 0.0F}, clip_push_offset);
     };
     bind_main();
+    clip_push shown_clip{{0.0F, 0.0F, 0.0F, 0.0F}, 0.0F};
     auto glass_bound = false;
     for (auto n = from; n < to; ++n) {
       auto const& command = list.commands()[n];
@@ -419,12 +432,29 @@ private:
         }
         image = _glyph_image;
         sampler = _res->sampler->get();
+      } else if (command.texture == image_texture) {
+        if (!gfx::detail::non_null(_image_image)) {
+          continue;
+        }
+        image = _image_image;
+        sampler = _res->sampler->get();
       } else if (command.texture <= _textures.size()) {
         auto const& entry = _textures[command.texture - 1U];
         image = entry.image;
         sampler = entry.sampler;
       } else {
         return gfx::fail(gfx::error_code::invalid_argument);
+      }
+      clip_push const wanted_clip =
+        command.round_radius > 0.0F
+          ? clip_push{{(command.round_box.x + command.round_box.w * 0.5F) * scale,
+                       (command.round_box.y + command.round_box.h * 0.5F) * scale,
+                       command.round_box.w * 0.5F * scale, command.round_box.h * 0.5F * scale},
+                      command.round_radius * scale}
+          : clip_push{{0.0F, 0.0F, 0.0F, 0.0F}, 0.0F};
+      if (std::memcmp(&wanted_clip, &shown_clip, sizeof(clip_push)) != 0) {
+        pass.push(wanted_clip, clip_push_offset);
+        shown_clip = wanted_clip;
       }
       pass.set_scissor(scissor)
         .bind_image({.slot = 0, .image = image, .sampler = sampler})
@@ -916,6 +946,7 @@ private:
   std::vector<texture_entry> _textures;
   std::shared_ptr<resources> _res;
   typename be::image_handle _glyph_image{};
+  typename be::image_handle _image_image{};
   gfx::format _format{gfx::format::bgra8_unorm};
   std::optional<blur_targets> _targets;
   std::optional<gfx::image<be>> _damage_scene;  // the last frame, for the damaged path

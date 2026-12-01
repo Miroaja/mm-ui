@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <functional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include <mm/ui.hpp>
@@ -308,6 +309,48 @@ void bench_list(char const* name, std::size_t rows, bool virtualised, int iterat
               ui.draw_data().instances().size());
 }
 
+// A tree of a million roots (with a thousand expanded) and a table of a million rows, wheel every frame.
+void bench_data(bool table, std::size_t rows, int iterations) {
+  context ui;
+  std::unordered_set<std::uint64_t> selected;
+  mm::ui::table_sort sort;
+  std::vector<mm::ui::table_column> columns{{.key = 1, .title = "a", .width = 120.0F}, {.key = 2, .title = "b", .width = 120.0F},
+                                           {.key = 3, .title = "c", .width = 120.0F}};
+  auto const count = [&](std::uint64_t k) -> std::size_t { return k == 0U ? rows : (k % 1000U == 1U && k < (std::uint64_t{1} << 40U) ? 4U : 0U); };
+  auto const child = [](std::uint64_t k, std::size_t i) -> std::uint64_t { return k == 0U ? i + 1U : (k << 40U) | (i + 1U); };
+  auto declare = [&] {
+    auto const region = node_options{.id = "root", .width = px(400.0F), .height = px(800.0F), .floating = true};
+    if (table) {
+      (void)ui.table("t", region, columns, rows, {}, sort, selected, [&](std::size_t, std::size_t) {
+        ui.box({.width = px(60.0F), .height = px(12.0F), .fill = {0.3F, 0.2F, 0.3F, 1.0F}});
+      });
+    } else {
+      (void)ui.tree("t", region, {}, selected, count, child, [&](std::uint64_t, mm::ui::tree_row const&) {
+        ui.box({.width = px(60.0F), .height = px(12.0F), .fill = {0.3F, 0.2F, 0.3F, 1.0F}});
+      });
+    }
+  };
+  double now = 0.0;
+  std::vector<double> times;
+  ui.push(pointer_moved{{100.0F, 100.0F}}, now);
+  if (!table) {
+    for (std::size_t k = 0; k < 1000; ++k) {
+      ui.tree_expand("t", {k * 1000U});
+    }
+  }
+  for (auto i = 0; i < iterations + 3; ++i) {
+    now += 1.0 / 60.0;
+    ui.push(wheel_scrolled{{0.0F, -1.0F}}, now);
+    auto const t0 = clock_type::now();
+    ui.frame(now, {1920.0F, 1080.0F}, 1.0F, declare);
+    if (i >= 3) {
+      times.push_back(ms_since(t0));
+    }
+  }
+  std::printf("  %-22s %9zu rows    best %8.3f ms  median %8.3f ms  instances %zu\n", table ? "ui.table (3 columns)" : "ui.tree (1000 open)",
+              rows, *std::min_element(times.begin(), times.end()), median_of(times), ui.draw_data().instances().size());
+}
+
 }  // namespace
 
 int main() {
@@ -343,5 +386,8 @@ int main() {
   bench_list("plain column", 10000, false, 20);
   bench_list("ui.list", 10000, true, 20);
   bench_list("ui.list", 1000000, true, 20);
+  std::puts("data views (wheel every frame)");
+  bench_data(false, 1000000, 20);
+  bench_data(true, 1000000, 20);
   return 0;
 }

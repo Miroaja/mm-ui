@@ -5,7 +5,7 @@
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-$root/build/compile_commands.json}
-base="c++ -std=c++23 -Wall -Wextra -Wpedantic -I$root/build/inc -I$root/fragments"
+base="c++ -std=c++23 -DMM_UI_HEADER_ONLY -Wall -Wextra -Wpedantic -I$root/build/inc -I$root/fragments"
 mkdir -p "$(dirname "$out")"
 first=1
 entry() {  # file extra-flags

@@ -13,8 +13,15 @@
 //                             at frame N; prints how long the loop took per
 //                             frame before, at and after the close (the other
 //                             window must not stall)
+//   probe --file-dialog       a fake file dialog (answers from a thread after 100 ms,
+//                             never a real one): started at frame 3, a second start
+//                             must be refused, the answer must come once in a later
+//                             frame (use --seconds 1 to end it). A real system
+//                             dialog is for a person to try by hand (gui.open_file)
 //   probe --pane              a pane in every window
 //   probe --pane-at X Y       the pane at X, Y (overlap the panels to look at it)
+//   probe --layout-file PATH  keep the pane places and dock trees in PATH (read at the start,
+//                             written at the end: gui_config::layout_file)
 //   probe --glass             glass panels (theme.panel_opacity)
 //   probe --glass-blur        glass panels with theme.panel_blur (use --pane-at
 //                             to put the pane over a panel)
@@ -40,6 +47,10 @@
 //   probe --layer-hide-after S  the bar slides off the screen at S seconds and back 2 s later
 //   probe --layer-nodes       a layer surface over the whole output (overlay), with the pointer
 //                             only on one button at 100, 100 (80 x 30): its input region
+//   probe --popup-os         a context menu 4 units from the corner of the window: it does
+//                             not fit, so it is an OS popup window. Prints "popup: ..." lines
+//                             (window count while open and after it closes, the items)
+//   probe --sliders [--dark-theme]  sliders at 0, 0.25, 0.5, 0.75, 1 and three range sliders
 //   probe --text              labels in three sizes, accents, CJK and colour emoji (needs
 //                             system fonts; the textured quads of the renderer)
 //   probe --card              the windows are transparent cards
@@ -54,6 +65,12 @@
 //   probe --expand-after S    opens the section of the UI at time S
 //   probe --wide-after S      the panel gets wider at time S (the sliders in it
 //                             follow the animation: dump a frame in the middle)
+//   probe --rounded-clip      a clipping pane with a radius and a child that is
+//                             bigger than it: with --verify the corners of the
+//                             pane stay empty (the child does not poke out)
+//   probe --gradient          boxes with gradient fills (two stops, premultiplied
+//                             to transparent, three stops down); --verify checks
+//                             pixels
 //   probe --blur[=z|mask]     backdrop blur test scene: stripes under a glass box.
 //                             With --verify it checks that a pixel inside the
 //                             glass is blurred (grey) and one outside is sharp.
@@ -78,7 +95,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <numbers>
 #include <optional>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -108,6 +127,13 @@ struct state {
   bool layer_nodes{false};  // --layer-nodes: a full output overlay that takes the pointer only on its button
   int layer{-1};  // --layer: the level of a layer surface (0 background .. 3 overlay)
   bool text{false};
+  bool popup_os{false};  // --popup-os: a context menu in the corner, an OS popup window
+  bool popup_open{true};
+  std::string popup_item;
+  bool sliders{false};  // --sliders [--dark-theme]: sliders at 0, 0.5, 1 and range sliders
+  bool dark_theme{false};
+  float slider_values[5]{0.0F, 0.25F, 0.5F, 0.75F, 1.0F};
+  float range_values[3][2]{{0.0F, 10.0F}, {2.0F, 8.0F}, {5.0F, 5.0F}};
   bool expanded{false};
   bool dark{true};
   int clicks{0};
@@ -117,6 +143,8 @@ struct state {
   double expand_after{0.0};
   double wide_after{0.0};
   bool pane{false};
+  bool card_share{false};  // --card-share: with --windows 2, the panel can dock in the second window
+  bool second_window{false};
   bool card_dock{false};  // --card-dock: a dock space with one panel (tear it off with --tear)
   ui::vec2 pane_at{330.0F, 24.0F};
   bool glass{false};
@@ -131,6 +159,8 @@ struct state {
   bool blur_mixed{false};
   bool blur_alpha{false};
   bool blur_kawase{false};
+  bool rounded_clip{false};
+  bool gradient{false};
   float blur_radius{10.0F};
 };
 
@@ -184,11 +214,92 @@ void declare_blur(ui::context& ui, state const& s) {
   }
 }
 
+// Black window. A white pane at (100, 100), 200 x 200, radius 40, with a red child of 400 x 400 (the
+// child is clipped by the rounded shape, so the corners of the pane stay black). A second pane holds a
+// column of rows in a scroll region.
+void declare_rounded_clip(ui::context& ui) {
+  ui.theme.fade_first_frame = false;
+  ui.theme.background = {0.0F, 0.0F, 0.0F, 1.0F};
+  ui.column({.id = "pane", .width = ui::px(200.0F), .height = ui::px(200.0F), .clip = true, .floating = true,
+             .offset = {100.0F, 100.0F}, .fill = {1.0F, 1.0F, 1.0F, 1.0F}, .radius = 40.0F, .shadow = std::nullopt}, [&] {
+    ui.box({.id = "child", .width = ui::px(400.0F), .height = ui::px(400.0F), .fill = {1.0F, 0.0F, 0.0F, 1.0F}});
+  });
+  ui.column({.id = "scroll_pane", .width = ui::px(200.0F), .height = ui::px(200.0F), .clip = true, .floating = true,
+             .offset = {400.0F, 100.0F}, .fill = {1.0F, 1.0F, 1.0F, 1.0F}, .radius = 40.0F, .shadow = std::nullopt}, [&] {
+    ui.scroll("list", {.width = ui::grow(), .height = ui::grow()}, [&] {
+      for (int i = 0; i < 20; ++i) {
+        ui.box({.id = "row" + std::to_string(i), .width = ui::grow(), .height = ui::px(40.0F), .fill = {0.0F, 0.0F, 1.0F, 1.0F}});
+      }
+    });
+  });
+}
+
+void declare_gradient(ui::context& ui) {
+  ui.theme.fade_first_frame = false;
+  ui.theme.background = {0.0F, 0.0F, 0.0F, 1.0F};
+  ui.box({.id = "lr", .width = ui::px(200.0F), .height = ui::px(100.0F), .floating = true, .offset = {100.0F, 100.0F},
+          .fill_gradient = ui::gradient_style{.from = {1.0F, 0.0F, 0.0F, 1.0F}, .to = {0.0F, 0.0F, 1.0F, 1.0F}, .angle = 0.0F},
+          .shadow = std::nullopt});
+  ui.box({.id = "fade", .width = ui::px(200.0F), .height = ui::px(100.0F), .floating = true, .offset = {100.0F, 250.0F},
+          .fill_gradient = ui::gradient_style{.from = {1.0F, 0.0F, 0.0F, 1.0F}, .to = {0.0F, 0.0F, 1.0F, 0.0F}, .angle = 0.0F},
+          .shadow = std::nullopt});
+  ui.box({.id = "three", .width = ui::px(100.0F), .height = ui::px(200.0F), .floating = true, .offset = {400.0F, 100.0F},
+          .fill_gradient = ui::gradient_style{.from = {1.0F, 1.0F, 1.0F, 1.0F}, .to = {0.0F, 0.0F, 0.0F, 1.0F},
+                                               .angle = std::numbers::pi_v<float> * 0.5F, .mid = ui::color{0.0F, 1.0F, 0.0F, 1.0F}},
+          .radius = 20.0F, .shadow = std::nullopt});
+}
+
 void declare(ui::context& ui, state& s) {
+  if (s.rounded_clip) {
+    declare_rounded_clip(ui);
+    return;
+  }
+  if (s.gradient) {
+    declare_gradient(ui);
+    return;
+  }
+  if (s.card_share) {
+    ui.dock_space("dock", {.width = ui::grow(), .height = ui::grow()}, [&] {
+      if (!s.second_window) {
+        ui.window("tools", {.at = s.pane_at, .dock = ui::dock_style{.title = "Tools"}},
+                  [&](ui::context& in) { in.button("p", {.width = ui::px(80.0F)}); });
+      }
+    });
+    return;
+  }
   if (s.card_dock) {
     ui.dock_space("dock", {.width = ui::grow(), .height = ui::grow()}, [&] {
       ui.window("tools", {.at = s.pane_at, .dock = ui::dock_style{.title = "Tools"}},
                 [&](ui::context& in) { in.button("p", {.width = ui::px(80.0F)}); });
+    });
+    return;
+  }
+  if (s.popup_os) {
+    auto const view = ui.viewport_size();
+    ui.box({.id = "area", .width = ui::grow(), .height = ui::grow()});
+    ui.menu("ctx", {.anchor = {.area = ui::rect{view.x - 4.0F, view.y - 4.0F, 0.0F, 0.0F}, .side = ui::anchor_side::over},
+                    .open = &s.popup_open},
+            [&](ui::context& menu) {
+              for (auto const* name : {"one", "two", "three"}) {
+                if (menu.menu_item(name)) {
+                  s.popup_item = name;
+                }
+              }
+            });
+    return;
+  }
+  if (s.sliders) {
+    if (s.dark_theme) {
+      ui.theme = ui::theme::rose_pine();
+    }
+    ui.panel({.id = "sliders", .width = ui::px(300.0F), .gap = 10.0F}, [&] {
+      for (auto i = 0; i < 5; ++i) {
+        ui.slider(std::string{"v"} + std::to_string(i), s.slider_values[i], 0.0F, 1.0F, {.width = ui::grow()});
+      }
+      for (auto i = 0; i < 3; ++i) {
+        ui.range_slider(std::string{"r"} + std::to_string(i), s.range_values[i][0], s.range_values[i][1], 0.0F, 10.0F,
+                        {.width = ui::grow()});
+      }
     });
     return;
   }
@@ -266,6 +377,7 @@ int main(int argc, char** argv) {
   double dump_after = 0.0;
   int windows = 1;
   int close_second = 0;
+  bool file_dialog = false;
   state shared;
   for (int i = 1; i < argc; ++i) {
     auto const is = [&](char const* name) { return std::strcmp(argv[i], name) == 0; };
@@ -292,6 +404,8 @@ int main(int argc, char** argv) {
       spawn = true;
     } else if (is("--pane")) {
       shared.pane = true;
+    } else if (is("--layout-file") && has_value) {
+      config.layout_file = argv[++i];
     } else if (is("--pane-at") && i + 2 < argc) {
       shared.pane = true;
       shared.pane_at = {std::strtof(argv[i + 1], nullptr), std::strtof(argv[i + 2], nullptr)};
@@ -306,6 +420,10 @@ int main(int argc, char** argv) {
       shared.blur_mixed = true;
     } else if (is("--blur-kawase")) {
       shared.blur_kawase = true;
+    } else if (is("--rounded-clip")) {
+      shared.rounded_clip = true;
+    } else if (is("--gradient")) {
+      shared.gradient = true;
     } else if (is("--blur-alpha")) {
       shared.blur_alpha = true;
     } else if (is("--rss")) {
@@ -362,10 +480,22 @@ int main(int argc, char** argv) {
         auto const name = std::string{argv[++i]};
         shared.layer = name == "background" ? 0 : name == "bottom" ? 1 : name == "overlay" ? 3 : 2;
       }
+    } else if (is("--popup-os")) {
+      shared.popup_os = true;
+    } else if (is("--sliders")) {
+      shared.sliders = true;
+    } else if (is("--dark-theme")) {
+      shared.dark_theme = true;
     } else if (is("--text")) {
       shared.text = true;
     } else if (is("--card")) {
       shared.card = true;
+    } else if (is("--file-dialog")) {
+      file_dialog = true;
+    } else if (is("--card-share")) {
+      shared.card_share = true;
+      tear = true;
+      keep = true;
     } else if (is("--card-dock")) {
       shared.card_dock = true;
       tear = true;
@@ -422,13 +552,14 @@ int main(int argc, char** argv) {
   auto const blur_scene = shared.blur != 0;
   auto const stack = shared.blur_stack;
   auto const blur_mode = shared.blur;
+  auto const shape_scene = shared.rounded_clip ? 1 : (shared.gradient ? 2 : 0);
   auto const scene_kind = shared.blur_mixed ? 2 : (shared.blur_alpha ? 3 : 0);
   for (int n = 0; n < windows && (verify || dump != nullptr); ++n) {
     auto const path = dump != nullptr ? std::string{dump} + (windows > 1 ? "." + std::to_string(n) : "") : std::string{};
     auto const first = n == 0;
     auto const after = verify ? static_cast<double>(config.max_frames - 1U) / 60.0 - 1.0e-6 : dump_after;
     gui.capture("probe " + std::to_string(n + 1), after,
-                [&verify_failed, path, first, verify, blur_scene, stack, blur_mode, scene_kind](mm::gfx::extent2 extent, std::span<std::byte const> pixels) {
+                [&verify_failed, path, first, verify, blur_scene, stack, blur_mode, scene_kind, shape_scene](mm::gfx::extent2 extent, std::span<std::byte const> pixels) {
                   if (!path.empty()) {
                     if (auto* const file = std::fopen(path.c_str(), "wb")) {
                       std::fprintf(file, "%u %u\n", extent.width, extent.height);
@@ -439,7 +570,62 @@ int main(int argc, char** argv) {
                   auto const px = [&](std::uint32_t x, std::uint32_t y, std::size_t channel) {
                     return std::to_integer<int>(pixels[(std::size_t{y} * extent.width + x) * 4U + channel]);
                   };
-                  if (verify && first && blur_scene && scene_kind == 2) {
+                  if (verify && first && shape_scene == 1) {
+                    // BGRA. The corner of the pane is 40 units round: the point (108, 108) is 45 from the
+                    // centre of the corner circle (outside), (115, 115) is 35 (inside). Without a rounded
+                    // clip the red child shows in both.
+                    auto const out_r = px(108, 108, 2);
+                    auto const out_all = out_r + px(108, 108, 1) + px(108, 108, 0);
+                    auto const in_r = px(115, 115, 2);
+                    auto const in_g = px(115, 115, 1);
+                    auto const mid_r = px(200, 200, 2);
+                    auto const far_all = px(310, 150, 2) + px(310, 150, 1) + px(310, 150, 0);
+                    // The scroll pane (x 400 to 600): its corner is black, its rows blue.
+                    auto const s_out = px(408, 108, 2) + px(408, 108, 1) + px(408, 108, 0);
+                    auto const s_in_b = px(500, 200, 0);
+                    auto const s_in_r = px(500, 200, 2);
+                    // The edge is anti-aliased: on the circle (distance 40 from (140, 140) at 45 degrees:
+                    // (111.72, 111.72)) the pixel is about half.
+                    auto const edge = px(111, 111, 2);
+                    std::printf("rounded clip: outside corner=%d inside corner r=%d g=%d middle r=%d far=%d scroll corner=%d "
+                                "scroll row b=%d r=%d edge r=%d\n",
+                                out_all, in_r, in_g, mid_r, far_all, s_out, s_in_b, s_in_r, edge);
+                    auto const ok = out_all < 12 && in_r > 240 && in_g < 20 && mid_r > 240 && far_all < 12 && s_out < 12 &&
+                                    s_in_b > 240 && s_in_r < 20 && edge > 20 && edge < 235;
+                    if (!ok) {
+                      std::fputs("verify failed\n", stderr);
+                      verify_failed = true;
+                    }
+                  } else if (verify && first && shape_scene == 2) {
+                    // BGRA, on black. Left to right, red to blue: x 101 is red, 299 is blue, the middle is
+                    // purple. The second box goes from opaque red to transparent: halfway it is half red
+                    // (premultiplied mix), not a dim purple. The third: white, green at the middle, black.
+                    auto const start_r = px(101, 150, 2);
+                    auto const start_b = px(101, 150, 0);
+                    auto const end_b = px(298, 150, 0);
+                    auto const end_r = px(298, 150, 2);
+                    auto const mid_r = px(200, 150, 2);
+                    auto const mid_b = px(200, 150, 0);
+                    auto const fade_r = px(200, 300, 2);
+                    auto const fade_b = px(200, 300, 0);
+                    auto const top_g = px(450, 112, 1);
+                    auto const top_r = px(450, 112, 2);
+                    auto const centre_g = px(450, 200, 1);
+                    auto const centre_r = px(450, 200, 2);
+                    auto const bottom_g = px(450, 288, 1);
+                    auto const corner_all = px(401, 101, 2) + px(401, 101, 1) + px(401, 101, 0);
+                    std::printf("gradient: start r=%d b=%d end b=%d r=%d middle r=%d b=%d fade r=%d b=%d top g=%d r=%d "
+                                "centre g=%d r=%d bottom g=%d corner=%d\n",
+                                start_r, start_b, end_b, end_r, mid_r, mid_b, fade_r, fade_b, top_g, top_r, centre_g,
+                                centre_r, bottom_g, corner_all);
+                    auto const ok = start_r > 240 && start_b < 15 && end_b > 240 && end_r < 15 && mid_r > 110 && mid_r < 145 &&
+                                    mid_b > 110 && mid_b < 145 && fade_r > 110 && fade_r < 145 && fade_b < 8 && top_g > 200 &&
+                                    top_r > 130 && centre_g > 240 && centre_r < 20 && bottom_g < 40 && corner_all < 12;
+                    if (!ok) {
+                      std::fputs("verify failed\n", stderr);
+                      verify_failed = true;
+                    }
+                  } else if (verify && first && blur_scene && scene_kind == 2) {
                     // BGRA. See declare_blur: the red box is under B only.
                     auto const red_r = px(500, 200, 2);
                     auto const red_g = px(500, 200, 1);
@@ -530,8 +716,49 @@ int main(int argc, char** argv) {
   auto before_max = 0.0;
   auto closing = 0.0;
   auto after_max = 0.0;
+  std::vector<std::thread> dialog_threads;
+  bool dialog_ended = false;
+  auto popup_closed_frame = 0;
+  int dialog_started_frame = 0;
+  if (file_dialog) {
+    gui.set_dialog_backend([&dialog_threads](ui::dialog_request const& request, ui::dialog_done done) {
+      auto const count = request.options.filters.size();
+      dialog_threads.emplace_back([done = std::move(done), count] {
+        std::this_thread::sleep_for(std::chrono::milliseconds{100});
+        done({.status = ui::dialog_status::chosen, .paths = {"/fake/a.png", "/fake/b.jpg"},
+              .filter = static_cast<int>(count) - 1, .error = {}});
+      });
+    });
+  }
   while (gui.frame()) {
     ++frames;
+    if (file_dialog && !dialog_ended) {
+      if (frames == 3) {
+        bool const first = gui.open_file("probe_open", {.filters = {{"Images", "png;jpg"}, {"All", "*"}}, .many = true});
+        bool const second = gui.open_file("probe_open", {});
+        dialog_started_frame = frames;
+        std::printf("dialog: started=%d duplicate refused=%d\n", first ? 1 : 0, second ? 0 : 1);
+      }
+      if (auto const result = gui.file_dialog_result("probe_open"); result.has_value()) {
+        dialog_ended = true;
+        std::printf("dialog: status=%d paths=%zu first=%s filter=%d after %d frames\n", static_cast<int>(result->status),
+                    result->paths.size(), result->paths.empty() ? "" : result->paths[0].c_str(), result->filter,
+                    frames - dialog_started_frame);
+      }
+    }
+    if (shared.popup_os) {
+      if (frames == 30) {
+        std::printf("popup: windows while open=%zu\n", gui.window_count());
+      }
+      if (!shared.popup_open && popup_closed_frame == 0) {
+        popup_closed_frame = frames;
+        std::printf("popup: closed item='%s'\n", shared.popup_item.c_str());
+      }
+      if (popup_closed_frame > 0 && frames == popup_closed_frame + 5) {
+        std::printf("popup: windows after close=%zu\n", gui.window_count());
+        std::fflush(stdout);
+      }
+    }
     if (close_second > 0) {
       auto const now = clock::now();
       auto const ms = std::chrono::duration<double, std::milli>(now - last).count();
@@ -573,7 +800,7 @@ int main(int argc, char** argv) {
                  [&](ui::context& ui) {
                    ui.panel({.width = ui::grow(), .height = ui::grow()}, [&] {
                      ui.button("x", {.width = ui::px(96.0F), .height = ui::px(28.0F)});
-                     if (grip_hold) ui.window_drag("x");  // the compositor moves the window by it
+                     if (grip_hold) ui.host().window_drag("x");  // the compositor moves the window by it
                    });
                  });
       if (auto* const win = gui.find_context("grip")) {
@@ -602,6 +829,7 @@ int main(int argc, char** argv) {
                    if (shared.fit) {
                      ui.button("x", {.width = ui::px(96.0F), .height = ui::px(28.0F)});
                    } else {
+                     shared.second_window = n == 1;
                      declare(ui, shared);
                    }
                  });
@@ -700,6 +928,9 @@ int main(int argc, char** argv) {
       });
     }
   }
+  for (auto& worker : dialog_threads) {
+    worker.join();
+  }
   if (close_second > 0) {
     std::printf("close: loop ms per frame, before max=%.2f, closing frame=%.2f, after max=%.2f, windows left=%zu\n",
                 before_max, closing, after_max, gui.window_count());
@@ -714,6 +945,15 @@ int main(int argc, char** argv) {
     auto const* tree = first != nullptr ? first->dock_tree("dock") : nullptr;
     std::printf("card: windows=%zu panels in the tree=%d\n", gui.window_count(),
                 tree != nullptr ? static_cast<int>(tree->panel_count()) : -1);
+  }
+  if (shared.card_share) {
+    auto const count = [&gui](char const* name) {
+      auto* const found = gui.find_context(name);
+      auto const* tree = found != nullptr ? found->dock_tree("dock") : nullptr;
+      return tree != nullptr ? static_cast<int>(tree->panel_count()) : -1;
+    };
+    std::printf("share: windows=%zu panels in the first=%d in the second=%d\n", gui.window_count(),
+                count("probe 1"), count("probe 2"));
   }
   if (tear) {
     std::printf("tear: windows after the drag=%zu, after closing the new window=%zu\n", windows_torn,

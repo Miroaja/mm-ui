@@ -11,6 +11,7 @@
 // std::set for the cells of a grid and the lines of a wrapping node worked out
 // one at a time.
 
+#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -27,8 +28,17 @@ namespace {
 
 using namespace mm::ui;
 
+// MM_UI_FUZZ_SCALE multiplies the number of seeds, MM_UI_FUZZ_OFFSET moves the first seed (deep runs).
+int env_int(char const* name, int fallback) {
+  auto const* text = std::getenv(name);
+  return text != nullptr ? std::atoi(text) : fallback;
+}
+int const g_scale = std::max(1, env_int("MM_UI_FUZZ_SCALE", 1));
+int const g_offset = std::max(0, env_int("MM_UI_FUZZ_OFFSET", 0));
 int g_failures = 0;
 int g_reported = 0;
+
+double dbl(float v) { return static_cast<double>(v); }
 
 void fail(char const* what, int seed, int node, double expected, double actual) {
   ++g_failures;
@@ -36,6 +46,9 @@ void fail(char const* what, int seed, int node, double expected, double actual) 
     std::fprintf(stderr, "FAIL (seed %d, node %d): %s: expected %.6f, got %.6f\n", seed,
                  node, what, expected, actual);
   }
+}
+void fail(char const* what, int seed, int node, double expected, float actual) {
+  fail(what, seed, node, expected, dbl(actual));
 }
 
 struct rng {
@@ -262,14 +275,14 @@ struct reference {
     if (is_wrap(i) && a == main_axis(i)) {
       base = min_size[u(i)][static_cast<std::size_t>(a)];
     }
-    return std::min<double>(s.max, std::max<double>(s.min, base));
+    return std::min<double>(dbl(s.max), std::max<double>(dbl(s.min), base));
   }
 
   double plain_contribution(std::int32_t i, int a) const {
     auto const& s = spec_of(i, a);
     switch (s.kind) {
-      case size_kind::px: return clampd(s.value, s.min, s.max);
-      case size_kind::fit: return clampd(fit(i, a), s.min, s.max);
+      case size_kind::px: return clampd(dbl(s.value), dbl(s.min), dbl(s.max));
+      case size_kind::fit: return clampd(fit(i, a), dbl(s.min), dbl(s.max));
       case size_kind::grow: return grow_min(i, a);
       case size_kind::percent: return 0.0;
     }
@@ -284,10 +297,10 @@ struct reference {
   double resolve(std::int32_t i, int a, double inner) const {
     auto const& s = spec_of(i, a);
     switch (s.kind) {
-      case size_kind::px: return clampd(s.value, s.min, s.max);
-      case size_kind::fit: return clampd(fit(i, a), s.min, s.max);
-      case size_kind::grow: return clampd(inner, grow_min(i, a), s.max);
-      case size_kind::percent: return clampd(static_cast<double>(s.value) * inner, s.min, s.max);
+      case size_kind::px: return clampd(dbl(s.value), dbl(s.min), dbl(s.max));
+      case size_kind::fit: return clampd(fit(i, a), dbl(s.min), dbl(s.max));
+      case size_kind::grow: return clampd(inner, grow_min(i, a), dbl(s.max));
+      case size_kind::percent: return clampd(dbl(s.value) * inner, dbl(s.min), dbl(s.max));
     }
     return 0.0;
   }
@@ -365,10 +378,10 @@ struct reference {
 
   static double track_base(sizing const& s, double content, double avail) {
     switch (s.kind) {
-      case size_kind::px: return clampd(s.value, s.min, s.max);
-      case size_kind::fit: return clampd(content, s.min, s.max);
-      case size_kind::grow: return std::min<double>(s.max, std::max<double>(s.min, content));
-      case size_kind::percent: return avail < 0.0 ? 0.0 : clampd(static_cast<double>(s.value) * avail, s.min, s.max);
+      case size_kind::px: return clampd(dbl(s.value), dbl(s.min), dbl(s.max));
+      case size_kind::fit: return clampd(content, dbl(s.min), dbl(s.max));
+      case size_kind::grow: return std::min<double>(dbl(s.max), std::max<double>(dbl(s.min), content));
+      case size_kind::percent: return avail < 0.0 ? 0.0 : clampd(dbl(s.value) * avail, dbl(s.min), dbl(s.max));
     }
     return 0.0;
   }
@@ -510,7 +523,7 @@ struct reference {
           for (auto const c : flow) {
             auto part = contribution(c, a);
             if (shrinks_in(c, i, a)) {
-              part = std::min(part, std::max<double>(spec_of(c, a).min, min_size[u(c)][static_cast<std::size_t>(a)]));
+              part = std::min(part, std::max<double>(dbl(spec_of(c, a).min), min_size[u(c)][static_cast<std::size_t>(a)]));
             }
             part += margin_sum(c, a);
             sum += part;
@@ -539,9 +552,9 @@ struct reference {
       return follow_size(natural(i, 1 - a), i, a);
     }
     switch (s.kind) {
-      case size_kind::px: return clampd(s.value, s.min, s.max);
+      case size_kind::px: return clampd(dbl(s.value), dbl(s.min), dbl(s.max));
       case size_kind::fit:
-      case size_kind::percent: return clampd(fit(i, a), s.min, s.max);
+      case size_kind::percent: return clampd(fit(i, a), dbl(s.min), dbl(s.max));
       case size_kind::grow: return grow_min(i, a);
     }
     return 0.0;
@@ -820,7 +833,7 @@ struct reference {
     auto const gaps = static_cast<double>(n.spec.gap) * (static_cast<double>(flow.size()) - 1.0);
     // Floor of a shrinking child on the main axis.
     auto const floor_of = [&](std::int32_t c, double base) {
-      return std::min(base, std::max<double>(spec_of(c, main).min, min_size[u(c)][mu]));
+      return std::min(base, std::max<double>(dbl(spec_of(c, main).min), min_size[u(c)][mu]));
     };
     std::vector<std::array<double, 3>> items;
     for (auto const c : growing) {
@@ -898,16 +911,17 @@ struct reference {
   }
 };
 
-bool close_enough(double expected, double actual) {
-  auto const tolerance = 2.0e-3 + 2.0e-5 * std::abs(expected);
+bool close_enough(double expected, double actual, double slack = 0.0) {
+  auto const tolerance = 2.0e-3 + 2.0e-5 * std::abs(expected) + slack;
   return std::abs(expected - actual) <= tolerance;
 }
+bool close_enough(double expected, float actual, double slack = 0.0) { return close_enough(expected, dbl(actual), slack); }
 
 // Tests ---------------------------------------------------------------------------
 
 void test_against_reference(int features, int seed_base, int seeds) {
   layout_solver solver;
-  for (auto seed = seed_base + 1; seed <= seed_base + seeds; ++seed) {
+  for (auto seed = seed_base + 1 + g_offset; seed <= seed_base + g_offset + seeds * g_scale; ++seed) {
     rng r{static_cast<std::uint64_t>(seed)};
     tree t;
     t.nodes[0].spec.direction = static_cast<axis>(r.below(3));
@@ -919,16 +933,22 @@ void test_against_reference(int features, int seed_base, int seeds) {
     solver.solve(copy, root, 0.0F, &aux);  // scale 0: no snapping
     reference ref{t.nodes, t.aux};
     ref.run(root);
+    // Float rounding follows the biggest size of the tree (ulp of 0.06 at 580000), not the node itself.
+    auto biggest = 0.0;
+    for (std::size_t i = 0; i < copy.size(); ++i) {
+      biggest = std::max({biggest, std::abs(ref.size[i][0]), std::abs(ref.size[i][1])});
+    }
+    auto const slack = 2.0e-7 * biggest;
     for (std::size_t i = 0; i < copy.size(); ++i) {
       auto const n = static_cast<int>(i);
       auto const& got = copy[i];
-      if (!close_enough(ref.size[i][0], got.target.w)) fail("width", seed, n, ref.size[i][0], got.target.w);
-      if (!close_enough(ref.size[i][1], got.target.h)) fail("height", seed, n, ref.size[i][1], got.target.h);
-      if (!close_enough(ref.origin[i][0], got.target.x)) fail("x", seed, n, ref.origin[i][0], got.target.x);
-      if (!close_enough(ref.origin[i][1], got.target.y)) fail("y", seed, n, ref.origin[i][1], got.target.y);
+      if (!close_enough(ref.size[i][0], got.target.w, slack)) fail("width", seed, n, ref.size[i][0], got.target.w);
+      if (!close_enough(ref.size[i][1], got.target.h, slack)) fail("height", seed, n, ref.size[i][1], got.target.h);
+      if (!close_enough(ref.origin[i][0], got.target.x, slack)) fail("x", seed, n, ref.origin[i][0], got.target.x);
+      if (!close_enough(ref.origin[i][1], got.target.y, slack)) fail("y", seed, n, ref.origin[i][1], got.target.y);
       auto const natural = layout_solver::natural_size(got, &aux);
-      if (!close_enough(ref.natural(static_cast<std::int32_t>(i), 0), natural.x)) fail("natural width", seed, n, ref.natural(static_cast<std::int32_t>(i), 0), natural.x);
-      if (!close_enough(ref.natural(static_cast<std::int32_t>(i), 1), natural.y)) fail("natural height", seed, n, ref.natural(static_cast<std::int32_t>(i), 1), natural.y);
+      if (!close_enough(ref.natural(static_cast<std::int32_t>(i), 0), natural.x, slack)) fail("natural width", seed, n, ref.natural(static_cast<std::int32_t>(i), 0), natural.x);
+      if (!close_enough(ref.natural(static_cast<std::int32_t>(i), 1), natural.y, slack)) fail("natural height", seed, n, ref.natural(static_cast<std::int32_t>(i), 1), natural.y);
       // A floating node that keeps inside is within its parent, unless the
       // parent has no room (then it fills the parent).
       if (got.floating && got.keep_inside && got.parent != no_node) {
@@ -937,8 +957,8 @@ void test_against_reference(int features, int seed_base, int seeds) {
         auto const top = static_cast<double>(p.target.y + p.spec.padding.top);
         auto const right = std::max(left, static_cast<double>(p.target.right() - p.spec.padding.right));
         auto const bottom = std::max(top, static_cast<double>(p.target.bottom() - p.spec.padding.bottom));
-        if (static_cast<double>(got.target.x) < left - 2.0e-3 || static_cast<double>(got.target.right()) > right + 2.0e-3 ||
-            static_cast<double>(got.target.y) < top - 2.0e-3 || static_cast<double>(got.target.bottom()) > bottom + 2.0e-3) {
+        if (static_cast<double>(got.target.x) < left - 2.0e-3 - slack || static_cast<double>(got.target.right()) > right + 2.0e-3 + slack ||
+            static_cast<double>(got.target.y) < top - 2.0e-3 - slack || static_cast<double>(got.target.bottom()) > bottom + 2.0e-3 + slack) {
           fail("keep_inside: node is outside its parent", seed, n, 0.0, 1.0);
         }
       }
@@ -950,7 +970,7 @@ void test_against_reference(int features, int seed_base, int seeds) {
 // when it is feasible, and respect every limit.
 void test_distribution_invariants() {
   layout_solver solver;
-  for (auto seed = 1; seed <= 20000; ++seed) {
+  for (auto seed = 1 + g_offset; seed <= g_offset + 20000 * g_scale; ++seed) {
     rng r{static_cast<std::uint64_t>(seed) + 777U};
     tree t;
     auto const count = 1 + r.below(12);
@@ -972,7 +992,7 @@ void test_distribution_invariants() {
       c.spec.height = fit();
       c.content = {r.chance(30) ? r.unit() * 50.0F : 0.0F, 1.0F};
       t.add(p, c);
-      sum_lo += std::min<double>(hi, std::max<double>(lo, static_cast<double>(c.content.x)));
+      sum_lo += std::min(dbl(hi), std::max(dbl(lo), static_cast<double>(c.content.x)));
       sum_hi += static_cast<double>(hi);
     }
     solver.solve(t.nodes, {0.0F, 0.0F, width, 10.0F}, 0.0F);
@@ -995,7 +1015,7 @@ void test_distribution_invariants() {
 // Big random trees: finite results, determinism, pixel grid.
 void test_big_trees() {
   layout_solver solver;
-  for (auto seed = 1; seed <= 30; ++seed) {
+  for (auto seed = 1 + g_offset; seed <= g_offset + 30 * g_scale; ++seed) {
     rng r{static_cast<std::uint64_t>(seed) + 4242U};
     tree t;
     auto budget = 20000;
@@ -1035,7 +1055,7 @@ void test_big_trees() {
 // Extreme values must not produce NaN or infinity.
 void test_extremes() {
   layout_solver solver;
-  for (auto seed = 1; seed <= 3000; ++seed) {
+  for (auto seed = 1 + g_offset; seed <= g_offset + 3000 * g_scale; ++seed) {
     rng r{static_cast<std::uint64_t>(seed) + 99U};
     tree t;
     layout_node parent;
@@ -1062,7 +1082,7 @@ void test_extremes() {
     }
   }
   // The same with the optional features and values at the edge.
-  for (auto seed = 1; seed <= 3000; ++seed) {
+  for (auto seed = 1 + g_offset; seed <= g_offset + 3000 * g_scale; ++seed) {
     rng r{static_cast<std::uint64_t>(seed) + 555U};
     tree t;
     layout_node parent;
@@ -1103,6 +1123,23 @@ void test_extremes() {
       if (!(std::isfinite(g.x) && std::isfinite(g.y) && std::isfinite(g.w) && std::isfinite(g.h))) {
         fail("extremes with features: finite", seed, static_cast<int>(i), 0.0, 1.0);
       }
+    }
+  }
+  // Regression: free space divided by a tiny weight overflowed to infinity (rate = space / weight).
+  {
+    tree t;
+    layout_node parent;
+    parent.spec.width = px(1.0e9F);
+    parent.spec.height = px(10.0F);
+    auto const p = t.add(0, parent);
+    layout_node c;
+    c.spec.width = grow(1.0e-30F);
+    c.spec.height = grow();
+    t.add(p, c);
+    solver.solve(t.nodes, {0.0F, 0.0F, 800.0F, 600.0F}, 1.0F);
+    auto const w = t.nodes[1].target.w;
+    if (!std::isfinite(w) || std::abs(w - 1.0e9F) > 1.0e4F) {
+      fail("tiny weight: width", 0, 1, 1.0e9, w);
     }
   }
 }

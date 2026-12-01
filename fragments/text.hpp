@@ -79,7 +79,9 @@ inline constexpr char32_t replacement = 0xFFFDU;
   return value;
 }
 
-inline void append(std::string& out, char32_t cp) {
+MM_UI_INLINE void append(std::string& out, char32_t cp);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE void append(std::string& out, char32_t cp) {
   if (cp > 0x10FFFFU || (cp >= 0xD800U && cp <= 0xDFFFU)) {
     cp = replacement;
   }
@@ -100,6 +102,7 @@ inline void append(std::string& out, char32_t cp) {
     put(0x80U | (cp & 0x3FU));
   }
 }
+#endif
 
 [[nodiscard]] constexpr std::size_t count(std::string_view text) noexcept {
   auto n = std::size_t{0};
@@ -473,7 +476,9 @@ struct text_layout {
 
 // The x of the caret before the byte at `offset` (the end of the line when
 // there is no glyph at or after it).
-[[nodiscard]] inline float caret_x(text_layout const& layout, std::size_t offset) noexcept {
+[[nodiscard]] MM_UI_INLINE float caret_x(text_layout const& layout, std::size_t offset) noexcept;
+#ifdef MM_UI_BODIES
+MM_UI_INLINE float caret_x(text_layout const& layout, std::size_t offset) noexcept {
   auto end = 0.0F;
   for (auto const& g : layout.glyphs) {
     if (g.line != 0U) {
@@ -486,11 +491,14 @@ struct text_layout {
   }
   return end;
 }
+#endif
 
 // The byte offset of the caret that is nearest to `x` (the glyph is split at
 // its middle). Left of the text it is the start, right of it the end of the
 // first line.
-[[nodiscard]] inline std::size_t offset_at(text_layout const& layout, std::string_view text, float x) noexcept {
+[[nodiscard]] MM_UI_INLINE std::size_t offset_at(text_layout const& layout, std::string_view text, float x) noexcept;
+#ifdef MM_UI_BODIES
+MM_UI_INLINE std::size_t offset_at(text_layout const& layout, std::string_view text, float x) noexcept {
   auto const& glyphs = layout.glyphs;
   for (std::size_t at = 0; at < glyphs.size() && glyphs[at].line == 0U;) {
     // The glyphs of one cluster (marks, a flag) are one place.
@@ -514,6 +522,150 @@ struct text_layout {
   }
   return end;
 }
+#endif
+
+// Multi-line text (a text area). A visual line is a part of the text that
+// `font_library::layout` puts on one line. `begin` and `end` are bytes; `end`
+// is before the line break ("\n" or "\r\n"), and for a line that was broken
+// by wrapping (`soft`) it is the begin of the next line. The caret at that
+// offset can be drawn at the end of this line or at the start of the next one:
+// `upstream` chooses the first.
+struct visual_line {
+  std::size_t begin{0};
+  std::size_t end{0};
+  bool soft{false};
+};
+
+struct text_pos {
+  std::size_t offset{0};
+  bool upstream{false};
+};
+
+// One entry for each line of the layout, in order (also lines with no glyph).
+[[nodiscard]] MM_UI_INLINE std::vector<visual_line> line_table(text_layout const& layout, std::string_view text);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE std::vector<visual_line> line_table(text_layout const& layout, std::string_view text) {
+  std::vector<visual_line> lines;
+  auto const& glyphs = layout.glyphs;
+  std::size_t at = 0;
+  for (std::size_t start = 0;;) {
+    auto end = text.find('\n', start);
+    auto const last = end == std::string_view::npos;
+    if (last) {
+      end = text.size();
+    }
+    auto stop = end;
+    if (stop > start && text[stop - 1U] == '\r') {
+      --stop;
+    }
+    lines.push_back({start, stop, false});
+    auto row = static_cast<std::uint32_t>(lines.size() - 1U);
+    while (at < glyphs.size() && glyphs[at].cluster <= end) {
+      if (glyphs[at].line > row) {
+        auto const begin = std::min<std::size_t>(glyphs[at].cluster, stop);
+        lines.back().end = begin;
+        lines.back().soft = true;
+        lines.push_back({begin, stop, false});
+        row = glyphs[at].line;
+      }
+      ++at;
+    }
+    lines.back().end = std::max(lines.back().end, lines.back().begin);
+    if (last) {
+      break;
+    }
+    start = end + 1U;
+  }
+  return lines;
+}
+#endif
+
+// The line that holds the caret at `offset`.
+[[nodiscard]] MM_UI_INLINE std::size_t line_of(std::vector<visual_line> const& lines, std::size_t offset,
+                                         bool upstream = false) noexcept;
+#ifdef MM_UI_BODIES
+MM_UI_INLINE std::size_t line_of(
+    std::vector<visual_line> const& lines,
+    std::size_t offset,
+    bool upstream) noexcept {
+  if (lines.empty()) {
+    return 0;
+  }
+  auto const next = std::upper_bound(lines.begin(), lines.end(), offset,
+                                     [](std::size_t o, visual_line const& l) { return o < l.begin; });
+  auto row = next == lines.begin() ? std::size_t{0} : static_cast<std::size_t>(next - lines.begin()) - 1U;
+  if (upstream && row > 0U && lines[row].begin == offset && lines[row - 1U].soft) {
+    --row;
+  }
+  return row;
+}
+#endif
+
+namespace detail {
+struct glyph_span {
+  std::size_t first{0};
+  std::size_t last{0};
+};
+[[nodiscard]] MM_UI_INLINE glyph_span glyphs_of_line(text_layout const& layout, std::size_t row) noexcept;
+#ifdef MM_UI_BODIES
+MM_UI_INLINE glyph_span glyphs_of_line(text_layout const& layout, std::size_t row) noexcept {
+  auto const& g = layout.glyphs;
+  auto const low = std::partition_point(g.begin(), g.end(), [row](placed_glyph const& p) { return p.line < row; });
+  auto const high = std::partition_point(low, g.end(), [row](placed_glyph const& p) { return p.line <= row; });
+  return {static_cast<std::size_t>(low - g.begin()), static_cast<std::size_t>(high - g.begin())};
+}
+#endif
+}  // namespace detail
+
+// The x of the caret before the byte at `offset` on line `row` (the end of the
+// line when no glyph of it is at or after the offset).
+[[nodiscard]] MM_UI_INLINE float caret_x_on(text_layout const& layout, std::size_t row, std::size_t offset) noexcept;
+#ifdef MM_UI_BODIES
+MM_UI_INLINE float caret_x_on(text_layout const& layout, std::size_t row, std::size_t offset) noexcept {
+  auto const span = detail::glyphs_of_line(layout, row);
+  auto end = 0.0F;
+  for (auto i = span.first; i < span.last; ++i) {
+    auto const& g = layout.glyphs[i];
+    if (g.cluster >= offset) {
+      return g.pen.x;
+    }
+    end = std::max(end, g.pen.x + g.advance);
+  }
+  return end;
+}
+#endif
+
+// The caret place on line `row` that is nearest to `x` (a glyph is split at
+// its middle). Right of a wrapped line it is its end, drawn upstream.
+[[nodiscard]] MM_UI_INLINE text_pos offset_at_line(text_layout const& layout, std::vector<visual_line> const& lines,
+                                             std::size_t row, float x) noexcept;
+#ifdef MM_UI_BODIES
+MM_UI_INLINE text_pos offset_at_line(
+    text_layout const& layout,
+    std::vector<visual_line> const& lines,
+    std::size_t row,
+    float x) noexcept {
+  if (lines.empty()) {
+    return {};
+  }
+  row = std::min(row, lines.size() - 1U);
+  auto const span = detail::glyphs_of_line(layout, row);
+  auto const& glyphs = layout.glyphs;
+  for (auto at = span.first; at < span.last;) {
+    auto right = glyphs[at].pen.x + glyphs[at].advance;
+    auto next = at + 1U;
+    while (next < span.last && glyphs[next].cluster == glyphs[at].cluster) {
+      right = std::max(right, glyphs[next].pen.x + glyphs[next].advance);
+      ++next;
+    }
+    if (x < (glyphs[at].pen.x + right) * 0.5F) {
+      return {std::clamp<std::size_t>(glyphs[at].cluster, lines[row].begin, lines[row].end), false};
+    }
+    at = next;
+  }
+  return {lines[row].end, lines[row].soft};
+}
+#endif
 
 class glyph_atlas {
 public:
@@ -528,13 +680,11 @@ public:
     bool color{false};  // premultiplied color: draw untinted
   };
 
-  explicit glyph_atlas(int initial = 512, int limit = 4096) : _limit{limit} {
-    _resize(initial);
-  }
+  explicit glyph_atlas(int initial = 512, int limit = 4096);
 
   [[nodiscard]] int width() const noexcept { return _size; }
   [[nodiscard]] int height() const noexcept { return _size; }
-  [[nodiscard]] std::span<std::uint8_t const> pixels() const noexcept { return _pixels; }
+  [[nodiscard]] std::span<std::uint8_t const> pixels() const noexcept;
   // Changes when the size changes or the atlas was cleared: the GPU copy must
   // be made again in full.
   [[nodiscard]] std::uint64_t generation() const noexcept { return _generation; }
@@ -546,125 +696,27 @@ public:
     int w{0};
     int h{0};
   };
-  [[nodiscard]] region take_dirty() noexcept {
-    auto const out = _dirty;
-    _dirty = {};
-    return out;
-  }
+  [[nodiscard]] region take_dirty() noexcept;
 
   // Call at the start of a frame. If the atlas ran out of room last frame it
   // grows, or is cleared when it is at its limit.
-  void begin_frame() {
-    if (!_full) {
-      return;
-    }
-    _full = false;
-    if (_size < _limit) {
-      _resize(_size * 2);
-    } else {
-      _cache.clear();
-      _resize(_size);
-    }
-  }
+  void begin_frame();
 
   // The glyph at this pixel size: rasterized on the first use.
-  [[nodiscard]] entry const& get(font_source const& font, glyph_ref ref, float size) {
-    auto const key = _key(ref, size);
-    auto const found = _cache.find(key);
-    if (found != _cache.end()) {
-      return found->second;
-    }
-    auto image = font.rasterize(ref.glyph, size);
-    entry e;
-    e.bearing_x = image.bearing_x;
-    e.bearing_y = image.bearing_y;
-    auto const channels = image.format == glyph_format::color ? std::size_t{4} : std::size_t{1};
-    if (image.width > 0 && image.height > 0 &&
-        image.coverage.size() == static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height) * channels) {
-      if (!_place(image.width, image.height, e)) {
-        _full = true;
-        return _missing;  // not cached: tried again after begin_frame()
-      }
-      e.w = image.width;
-      e.h = image.height;
-      e.valid = true;
-      e.color = channels == 4U;
-      for (auto row = 0; row < e.h; ++row) {
-        for (auto col = 0; col < e.w; ++col) {
-          auto const from = static_cast<std::size_t>(row * e.w + col) * channels;
-          auto const at = (static_cast<std::size_t>(e.y + row) * static_cast<std::size_t>(_size) +
-                           static_cast<std::size_t>(e.x + col)) * 4U;
-          for (auto k = std::size_t{0}; k < 4U; ++k) {
-            _pixels[at + k] = image.coverage[from + (channels == 4U ? k : 0U)];
-          }
-        }
-      }
-      _mark(e.x, e.y, e.w, e.h);
-    }
-    return _cache.emplace(key, e).first->second;
-  }
+  [[nodiscard]] entry const& get(font_source const& font, glyph_ref ref, float size);
 
   // True if a glyph did not fit in this frame: draw another frame.
   [[nodiscard]] bool full() const noexcept { return _full; }
   [[nodiscard]] std::size_t cached() const noexcept { return _cache.size(); }
 
 private:
-  [[nodiscard]] static std::uint64_t _key(glyph_ref ref, float size) noexcept {
-    auto const q = static_cast<std::uint64_t>(std::clamp(std::lround(size * 16.0F), 1L, 0xFFFFFL));
-    return (static_cast<std::uint64_t>(ref.font) << 52U) ^ (static_cast<std::uint64_t>(ref.glyph) << 20U) ^ q;
-  }
+  [[nodiscard]] static std::uint64_t _key(glyph_ref ref, float size) noexcept;
 
-  void _resize(int size) {
-    auto const old = std::move(_pixels);
-    auto const old_size = _size;
-    _size = size;
-    _pixels.assign(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4U, 0U);
-    if (!_cache.empty() && old_size > 0 && old_size <= size) {
-      // Growing keeps the rows: shelves and entries stay where they are.
-      for (auto row = 0; row < old_size; ++row) {
-        std::copy_n(old.begin() + static_cast<std::ptrdiff_t>(row) * old_size * 4,
-                    static_cast<std::ptrdiff_t>(old_size) * 4,
-                    _pixels.begin() + static_cast<std::ptrdiff_t>(row) * size * 4);
-      }
-    } else {
-      _shelf_y = _shelf_x = _shelf_h = 0;
-    }
-    ++_generation;
-    _dirty = {0, 0, size, size};
-  }
+  void _resize(int size);
 
-  [[nodiscard]] bool _place(int w, int h, entry& e) {
-    auto const pw = w + 1;
-    auto const ph = h + 1;  // one pixel of room between glyphs
-    if (pw > _size || ph > _size) {
-      return false;
-    }
-    if (_shelf_x + pw > _size) {
-      _shelf_y += _shelf_h;
-      _shelf_x = 0;
-      _shelf_h = 0;
-    }
-    if (_shelf_y + ph > _size) {
-      return false;
-    }
-    e.x = _shelf_x;
-    e.y = _shelf_y;
-    _shelf_x += pw;
-    _shelf_h = std::max(_shelf_h, ph);
-    return true;
-  }
+  [[nodiscard]] bool _place(int w, int h, entry& e);
 
-  void _mark(int x, int y, int w, int h) noexcept {
-    if (_dirty.w == 0 || _dirty.h == 0) {
-      _dirty = {x, y, w, h};
-      return;
-    }
-    auto const x0 = std::min(_dirty.x, x);
-    auto const y0 = std::min(_dirty.y, y);
-    auto const x1 = std::max(_dirty.x + _dirty.w, x + w);
-    auto const y1 = std::max(_dirty.y + _dirty.h, y + h);
-    _dirty = {x0, y0, x1 - x0, y1 - y0};
-  }
+  void _mark(int x, int y, int w, int h) noexcept;
 
   int _size{0};
   int _limit{4096};
@@ -679,6 +731,126 @@ private:
   entry _missing{};
 };
 
+#ifdef MM_UI_BODIES
+MM_UI_INLINE glyph_atlas::glyph_atlas(int initial, int limit) : _limit{limit} {
+  _resize(initial);
+}
+
+MM_UI_INLINE std::span<std::uint8_t const> glyph_atlas::pixels() const noexcept { return _pixels; }
+
+MM_UI_INLINE auto glyph_atlas::take_dirty() noexcept -> region {
+  auto const out = _dirty;
+  _dirty = {};
+  return out;
+}
+
+MM_UI_INLINE void glyph_atlas::begin_frame() {
+  if (!_full) {
+    return;
+  }
+  _full = false;
+  if (_size < _limit) {
+    _resize(_size * 2);
+  } else {
+    _cache.clear();
+    _resize(_size);
+  }
+}
+
+MM_UI_INLINE auto glyph_atlas::get(font_source const& font, glyph_ref ref, float size) -> entry const& {
+  auto const key = _key(ref, size);
+  auto const found = _cache.find(key);
+  if (found != _cache.end()) {
+    return found->second;
+  }
+  auto image = font.rasterize(ref.glyph, size);
+  entry e;
+  e.bearing_x = image.bearing_x;
+  e.bearing_y = image.bearing_y;
+  auto const channels = image.format == glyph_format::color ? std::size_t{4} : std::size_t{1};
+  if (image.width > 0 && image.height > 0 &&
+      image.coverage.size() == static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height) * channels) {
+    if (!_place(image.width, image.height, e)) {
+      _full = true;
+      return _missing;  // not cached: tried again after begin_frame()
+    }
+    e.w = image.width;
+    e.h = image.height;
+    e.valid = true;
+    e.color = channels == 4U;
+    for (auto row = 0; row < e.h; ++row) {
+      for (auto col = 0; col < e.w; ++col) {
+        auto const from = static_cast<std::size_t>(row * e.w + col) * channels;
+        auto const at = (static_cast<std::size_t>(e.y + row) * static_cast<std::size_t>(_size) +
+                         static_cast<std::size_t>(e.x + col)) * 4U;
+        for (auto k = std::size_t{0}; k < 4U; ++k) {
+          _pixels[at + k] = image.coverage[from + (channels == 4U ? k : 0U)];
+        }
+      }
+    }
+    _mark(e.x, e.y, e.w, e.h);
+  }
+  return _cache.emplace(key, e).first->second;
+}
+
+MM_UI_INLINE std::uint64_t glyph_atlas::_key(glyph_ref ref, float size) noexcept {
+  auto const q = static_cast<std::uint64_t>(std::clamp(std::lround(size * 16.0F), 1L, 0xFFFFFL));
+  return (static_cast<std::uint64_t>(ref.font) << 52U) ^ (static_cast<std::uint64_t>(ref.glyph) << 20U) ^ q;
+}
+
+MM_UI_INLINE void glyph_atlas::_resize(int size) {
+  auto const old = std::move(_pixels);
+  auto const old_size = _size;
+  _size = size;
+  _pixels.assign(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4U, 0U);
+  if (!_cache.empty() && old_size > 0 && old_size <= size) {
+    // Growing keeps the rows: shelves and entries stay where they are.
+    for (auto row = 0; row < old_size; ++row) {
+      std::copy_n(old.begin() + static_cast<std::ptrdiff_t>(row) * old_size * 4,
+                  static_cast<std::ptrdiff_t>(old_size) * 4,
+                  _pixels.begin() + static_cast<std::ptrdiff_t>(row) * size * 4);
+    }
+  } else {
+    _shelf_y = _shelf_x = _shelf_h = 0;
+  }
+  ++_generation;
+  _dirty = {0, 0, size, size};
+}
+
+MM_UI_INLINE bool glyph_atlas::_place(int w, int h, entry& e) {
+  auto const pw = w + 1;
+  auto const ph = h + 1;  // one pixel of room between glyphs
+  if (pw > _size || ph > _size) {
+    return false;
+  }
+  if (_shelf_x + pw > _size) {
+    _shelf_y += _shelf_h;
+    _shelf_x = 0;
+    _shelf_h = 0;
+  }
+  if (_shelf_y + ph > _size) {
+    return false;
+  }
+  e.x = _shelf_x;
+  e.y = _shelf_y;
+  _shelf_x += pw;
+  _shelf_h = std::max(_shelf_h, ph);
+  return true;
+}
+
+MM_UI_INLINE void glyph_atlas::_mark(int x, int y, int w, int h) noexcept {
+  if (_dirty.w == 0 || _dirty.h == 0) {
+    _dirty = {x, y, w, h};
+    return;
+  }
+  auto const x0 = std::min(_dirty.x, x);
+  auto const y0 = std::min(_dirty.y, y);
+  auto const x1 = std::max(_dirty.x + _dirty.w, x + w);
+  auto const y1 = std::max(_dirty.y + _dirty.h, y + h);
+  _dirty = {x0, y0, x1 - x0, y1 - y0};
+}
+#endif
+
 class font_library {
 public:
   explicit font_library(int atlas_size = 512, int atlas_limit = 4096) : _atlas{atlas_size, atlas_limit} {}
@@ -686,11 +858,7 @@ public:
   // Adds a font to the end of the chain. The first font is the text font, the
   // next ones are tried for the code points it has no glyph for (a Nerd Font
   // for symbols, a CJK font, an emoji font). Returns its index.
-  std::uint32_t add(std::shared_ptr<font_source> font) {
-    _fonts.push_back(std::move(font));
-    _chain_changed();
-    return static_cast<std::uint32_t>(_fonts.size() - 1U);
-  }
+  std::uint32_t add(std::shared_ptr<font_source> font);
 
   // What to ask when no font of the chain has a code point: the provider
   // returns a font that has it (a system font by fontconfig, see
@@ -700,12 +868,7 @@ public:
   // point (until it is set again), also when the chain changes. It runs inside
   // layout(), so it may be slow only for the first use of a code point.
   using fallback_provider = std::function<std::shared_ptr<font_source>(char32_t)>;
-  void set_fallback(fallback_provider provider) {
-    _fallback = std::move(provider);
-    _asked.clear();
-    _emoji_asked.clear();
-    _chain_changed();
-  }
+  void set_fallback(fallback_provider provider);
   // How many times the provider was called. For tests.
   [[nodiscard]] std::uint64_t fallback_calls() const noexcept { return _fallback_calls; }
 
@@ -721,250 +884,45 @@ public:
 
   // The first font of the chain that has the code point. None has it: the
   // missing glyph (index 0) of the first font.
-  [[nodiscard]] glyph_ref resolve(char32_t cp) const {
-    auto const found = _resolved.find(cp);
-    if (found != _resolved.end()) {
-      return found->second;
-    }
-    auto const result = _search(cp, false, _asked);
-    _resolved.emplace(cp, result);
-    return result;
-  }
+  [[nodiscard]] glyph_ref resolve(char32_t cp) const;
 
   // For an emoji with the emoji variation selector: a colour font of the
   // chain that has it first (asking the provider for one once), else resolve().
-  [[nodiscard]] glyph_ref resolve_emoji(char32_t cp) const {
-    auto const found = _emoji.find(cp);
-    if (found != _emoji.end()) {
-      return found->second;
-    }
-    auto result = _search(cp, true, _emoji_asked);
-    if (result.glyph == 0U) {
-      result = resolve(cp);
-    }
-    _emoji.emplace(cp, result);
-    return result;
-  }
+  [[nodiscard]] glyph_ref resolve_emoji(char32_t cp) const;
 
-  [[nodiscard]] font_metrics metrics(float size) const {
-    return _fonts.empty() ? font_metrics{} : _fonts.front()->metrics(size);
-  }
+  [[nodiscard]] font_metrics metrics(float size) const;
 
   // The shaper. Not set: one glyph per code point (simple_shaper).
-  void set_shaper(std::shared_ptr<text_shaper> shaper) {
-    _shaper = std::move(shaper);
-    _version = _next_version();
-  }
-  [[nodiscard]] text_shaper const& shaper() const { return _shaper ? static_cast<text_shaper const&>(*_shaper) : static_cast<text_shaper const&>(_simple); }
+  void set_shaper(std::shared_ptr<text_shaper> shaper);
+  [[nodiscard]] text_shaper const& shaper() const;
 
   // Lines break at '\n' (also "\r\n"), and, with `max_width` > 0, after
   // spaces. A word longer than the line is broken between glyphs. The size of
   // the result is the widest line and the lines together.
-  [[nodiscard]] text_layout layout(std::string_view text, float size, float max_width = 0.0F) const {
-    ++_layout_calls;
-    text_layout out;
-    if (_fonts.empty() || !(size > 0.0F)) {
-      return out;
-    }
-    auto const line = _fonts.front()->metrics(size);
-    auto const height = line.line_height();
-    auto widest = 0.0F;
-    auto line_index = std::uint32_t{0};
-    std::vector<shaped_glyph> run;
+  [[nodiscard]] text_layout layout(std::string_view text, float size, float max_width = 0.0F) const;
 
-    auto const baseline = [&](std::uint32_t n) { return static_cast<float>(n) * height + line.ascent; };
-    for (std::size_t start = 0; start <= text.size();) {
-      auto end = text.find('\n', start);
-      auto const last_paragraph = end == std::string_view::npos;
-      if (last_paragraph) {
-        end = text.size();
-      }
-      auto paragraph = text.substr(start, end - start);
-      if (!paragraph.empty() && paragraph.back() == '\r') {
-        paragraph.remove_suffix(1);
-      }
-      run.clear();
-      shaper().shape(*this, paragraph, size, run);
-      auto pen = 0.0F;
-      auto first_line = line_index;
-      auto break_at = std::size_t{0};        // index in out.glyphs of the last space
-      auto have_break = false;
-      for (auto const& g : run) {
-        auto const joined = !out.glyphs.empty() && out.glyphs.back().cluster == start + g.cluster &&
-                            out.glyphs.back().line == line_index;
-        if (max_width > 0.0F && pen > 0.0F && pen + g.advance > max_width && !g.breakable && !joined) {
-          if (have_break) {
-            // The word after the last space goes to the next line.
-            auto const shift = out.glyphs[break_at].pen.x + out.glyphs[break_at].advance;
-            widest = std::max(widest, shift);
-            ++line_index;
-            for (auto n = break_at + 1U; n < out.glyphs.size(); ++n) {
-              out.glyphs[n].pen.x -= shift;
-              out.glyphs[n].pen.y = baseline(line_index);
-              out.glyphs[n].line = line_index;
-            }
-            pen -= shift;
-            have_break = false;
-          } else {
-            widest = std::max(widest, pen);
-            ++line_index;
-            pen = 0.0F;
-          }
-        }
-        if (g.breakable && !(pen > 0.0F) && line_index > first_line) {
-          continue;  // no space at the start of a wrapped line
-        }
-        out.glyphs.push_back({g.ref, {pen + g.offset.x, baseline(line_index) + g.offset.y}, g.advance,
-                              static_cast<std::uint32_t>(start) + g.cluster, line_index});
-        pen += g.advance;
-        if (g.breakable) {
-          break_at = out.glyphs.size() - 1U;
-          have_break = true;
-        }
-      }
-      widest = std::max(widest, pen);
-      if (last_paragraph) {
-        break;
-      }
-      ++line_index;
-      start = end + 1U;
-    }
-    out.lines = line_index + 1U;
-    out.size = {widest, static_cast<float>(out.lines) * height};
-    return out;
-  }
-
-  [[nodiscard]] vec2 measure(std::string_view text, float size, float max_width = 0.0F) const {
-    return layout(text, size, max_width).size;
-  }
+  [[nodiscard]] vec2 measure(std::string_view text, float size, float max_width = 0.0F) const;
 
   // A layout with every line cut to `max_width` and ended by `mark` (U+2026;
   // three full stops when no font has it). Lines that fit are not changed.
   // The mark itself stays when nothing else fits. Runs layout() once for the
   // mark, and only when a line is cut.
   [[nodiscard]] text_layout ellipsize(text_layout const& source, float size, float max_width,
-                                      char32_t mark = U'\u2026') const {
-    auto const line_end = [&source](std::size_t from) {
-      auto const line = source.glyphs[from].line;
-      auto to = from;
-      while (to < source.glyphs.size() && source.glyphs[to].line == line) {
-        ++to;
-      }
-      return to;
-    };
-    auto const line_width = [&source](std::size_t to) {
-      return source.glyphs[to - 1U].pen.x + source.glyphs[to - 1U].advance;
-    };
-    auto const copy = [&](text_layout& dest, std::size_t from, std::size_t to) {
-      dest.glyphs.insert(dest.glyphs.end(), source.glyphs.begin() + static_cast<std::ptrdiff_t>(from),
-                         source.glyphs.begin() + static_cast<std::ptrdiff_t>(to));
-    };
-    auto cut = false;
-    for (std::size_t from = 0; from < source.glyphs.size();) {
-      auto const to = line_end(from);
-      cut = cut || line_width(to) > max_width;
-      from = to;
-    }
-    if (!cut) {
-      return source;
-    }
-    std::string text;
-    utf8::append(text, mark);
-    if (resolve(mark).glyph == 0U) {
-      text = "...";
-    }
-    auto const tail = layout(text, size);
-    auto const tail_width = tail.size.x;
-    auto const line_height = source.lines > 0U ? source.size.y / static_cast<float>(source.lines) : 0.0F;
-    text_layout out;
-    out.lines = source.lines;
-    out.size.y = source.size.y;
-    for (std::size_t from = 0; from < source.glyphs.size();) {
-      auto const to = line_end(from);
-      if (line_width(to) <= max_width) {
-        copy(out, from, to);
-        out.size.x = std::max(out.size.x, line_width(to));
-        from = to;
-        continue;
-      }
-      auto kept = from;
-      while (kept < to && source.glyphs[kept].pen.x + source.glyphs[kept].advance + tail_width <= max_width) {
-        ++kept;
-      }
-      copy(out, from, kept);
-      auto const pen_x = kept > from ? source.glyphs[kept - 1U].pen.x + source.glyphs[kept - 1U].advance : 0.0F;
-      auto const cluster = kept < to ? source.glyphs[kept].cluster : source.glyphs[to - 1U].cluster;
-      for (auto glyph : tail.glyphs) {
-        glyph.pen.x += pen_x;
-        glyph.pen.y += static_cast<float>(source.glyphs[from].line) * line_height;
-        glyph.cluster = cluster;
-        glyph.line = source.glyphs[from].line;
-        out.glyphs.push_back(glyph);
-      }
-      out.size.x = std::max(out.size.x, pen_x + tail_width);
-      from = to;
-    }
-    return out;
-  }
+                                      char32_t mark = U'\u2026') const;
 
 private:
-  [[nodiscard]] static std::uint64_t _next_version() noexcept {
-    static std::atomic<std::uint64_t> counter{0};
-    return ++counter;
-  }
+  [[nodiscard]] static std::uint64_t _next_version() noexcept;
 
-  [[nodiscard]] glyph_ref _find(char32_t cp, bool color_only) const {
-    for (std::size_t i = 0; i < _fonts.size(); ++i) {
-      if (color_only && !_fonts[i]->is_color()) {
-        continue;
-      }
-      if (auto const g = _fonts[i]->glyph_index(cp); g != 0U) {
-        return {static_cast<std::uint32_t>(i), g};
-      }
-    }
-    return {};
-  }
+  [[nodiscard]] glyph_ref _find(char32_t cp, bool color_only) const;
 
-  void _chain_changed() {
-    _resolved.clear();
-    _emoji.clear();
-    _version = _next_version();
-  }
+  void _chain_changed();
 
   // The chain first, then the provider (once for each code point, `asked`).
-  [[nodiscard]] glyph_ref _search(char32_t cp, bool color_only, std::unordered_set<char32_t>& asked) const {
-    auto result = _find(cp, color_only);
-    if (result.glyph == 0U && _fallback && asked.insert(cp).second) {
-      result = _adopt(_ask(cp), cp, color_only);
-    }
-    return result;
-  }
+  [[nodiscard]] glyph_ref _search(char32_t cp, bool color_only, std::unordered_set<char32_t>& asked) const;
 
-  [[nodiscard]] std::shared_ptr<font_source> _ask(char32_t cp) const {
-    ++_fallback_calls;
-    try {
-      return _fallback(cp);
-    } catch (...) {
-      return nullptr;
-    }
-  }
+  [[nodiscard]] std::shared_ptr<font_source> _ask(char32_t cp) const;
 
-  [[nodiscard]] glyph_ref _adopt(std::shared_ptr<font_source> font, char32_t cp, bool color_only) const {
-    if (!font || (color_only && !font->is_color())) {
-      return {};
-    }
-    auto const g = font->glyph_index(cp);
-    if (g == 0U) {
-      return {};
-    }
-    for (std::size_t i = 0; i < _fonts.size(); ++i) {
-      if (_fonts[i] == font) {
-        return {static_cast<std::uint32_t>(i), g};
-      }
-    }
-    _fonts.push_back(std::move(font));
-    return {static_cast<std::uint32_t>(_fonts.size() - 1U), g};
-  }
+  [[nodiscard]] glyph_ref _adopt(std::shared_ptr<font_source> font, char32_t cp, bool color_only) const;
 
   // Mutable: a font found by the fallback provider joins the chain while a
   // const layout() runs. Fonts already in the chain never move.
@@ -981,6 +939,267 @@ private:
   std::shared_ptr<text_shaper> _shaper;
   simple_shaper _simple;
 };
+
+#ifdef MM_UI_BODIES
+MM_UI_INLINE std::uint32_t font_library::add(std::shared_ptr<font_source> font) {
+  _fonts.push_back(std::move(font));
+  _chain_changed();
+  return static_cast<std::uint32_t>(_fonts.size() - 1U);
+}
+
+MM_UI_INLINE void font_library::set_fallback(fallback_provider provider) {
+  _fallback = std::move(provider);
+  _asked.clear();
+  _emoji_asked.clear();
+  _chain_changed();
+}
+
+MM_UI_INLINE auto font_library::resolve(char32_t cp) const -> glyph_ref {
+  auto const found = _resolved.find(cp);
+  if (found != _resolved.end()) {
+    return found->second;
+  }
+  auto const result = _search(cp, false, _asked);
+  _resolved.emplace(cp, result);
+  return result;
+}
+
+MM_UI_INLINE auto font_library::resolve_emoji(char32_t cp) const -> glyph_ref {
+  auto const found = _emoji.find(cp);
+  if (found != _emoji.end()) {
+    return found->second;
+  }
+  auto result = _search(cp, true, _emoji_asked);
+  if (result.glyph == 0U) {
+    result = resolve(cp);
+  }
+  _emoji.emplace(cp, result);
+  return result;
+}
+
+MM_UI_INLINE auto font_library::metrics(float size) const -> font_metrics {
+  return _fonts.empty() ? font_metrics{} : _fonts.front()->metrics(size);
+}
+
+MM_UI_INLINE void font_library::set_shaper(std::shared_ptr<text_shaper> shaper) {
+  _shaper = std::move(shaper);
+  _version = _next_version();
+}
+
+MM_UI_INLINE auto font_library::shaper() const -> text_shaper const& { return _shaper ? static_cast<text_shaper const&>(*_shaper) : static_cast<text_shaper const&>(_simple); }
+
+MM_UI_INLINE auto font_library::layout(
+    std::string_view text,
+    float size,
+    float max_width) const -> text_layout {
+  ++_layout_calls;
+  text_layout out;
+  if (_fonts.empty() || !(size > 0.0F)) {
+    return out;
+  }
+  auto const line = _fonts.front()->metrics(size);
+  auto const height = line.line_height();
+  auto widest = 0.0F;
+  auto line_index = std::uint32_t{0};
+  std::vector<shaped_glyph> run;
+
+  auto const baseline = [&](std::uint32_t n) { return static_cast<float>(n) * height + line.ascent; };
+  for (std::size_t start = 0; start <= text.size();) {
+    auto end = text.find('\n', start);
+    auto const last_paragraph = end == std::string_view::npos;
+    if (last_paragraph) {
+      end = text.size();
+    }
+    auto paragraph = text.substr(start, end - start);
+    if (!paragraph.empty() && paragraph.back() == '\r') {
+      paragraph.remove_suffix(1);
+    }
+    run.clear();
+    shaper().shape(*this, paragraph, size, run);
+    auto pen = 0.0F;
+    auto first_line = line_index;
+    auto break_at = std::size_t{0};        // index in out.glyphs of the last space
+    auto have_break = false;
+    for (auto const& g : run) {
+      auto const joined = !out.glyphs.empty() && out.glyphs.back().cluster == start + g.cluster &&
+                          out.glyphs.back().line == line_index;
+      if (max_width > 0.0F && pen > 0.0F && pen + g.advance > max_width && !g.breakable && !joined) {
+        if (have_break) {
+          // The word after the last space goes to the next line.
+          auto const shift = out.glyphs[break_at].pen.x + out.glyphs[break_at].advance;
+          widest = std::max(widest, shift);
+          ++line_index;
+          for (auto n = break_at + 1U; n < out.glyphs.size(); ++n) {
+            out.glyphs[n].pen.x -= shift;
+            out.glyphs[n].pen.y = baseline(line_index);
+            out.glyphs[n].line = line_index;
+          }
+          pen -= shift;
+          have_break = false;
+        } else {
+          widest = std::max(widest, pen);
+          ++line_index;
+          pen = 0.0F;
+        }
+      }
+      if (g.breakable && !(pen > 0.0F) && line_index > first_line) {
+        continue;  // no space at the start of a wrapped line
+      }
+      out.glyphs.push_back({g.ref, {pen + g.offset.x, baseline(line_index) + g.offset.y}, g.advance,
+                            static_cast<std::uint32_t>(start) + g.cluster, line_index});
+      pen += g.advance;
+      if (g.breakable) {
+        break_at = out.glyphs.size() - 1U;
+        have_break = true;
+      }
+    }
+    widest = std::max(widest, pen);
+    if (last_paragraph) {
+      break;
+    }
+    ++line_index;
+    start = end + 1U;
+  }
+  out.lines = line_index + 1U;
+  out.size = {widest, static_cast<float>(out.lines) * height};
+  return out;
+}
+
+MM_UI_INLINE auto font_library::measure(std::string_view text, float size, float max_width) const -> vec2 {
+  return layout(text, size, max_width).size;
+}
+
+MM_UI_INLINE auto font_library::ellipsize(
+    text_layout const& source,
+    float size,
+    float max_width,
+    char32_t mark) const -> text_layout {
+  auto const line_end = [&source](std::size_t from) {
+    auto const line = source.glyphs[from].line;
+    auto to = from;
+    while (to < source.glyphs.size() && source.glyphs[to].line == line) {
+      ++to;
+    }
+    return to;
+  };
+  auto const line_width = [&source](std::size_t to) {
+    return source.glyphs[to - 1U].pen.x + source.glyphs[to - 1U].advance;
+  };
+  auto const copy = [&](text_layout& dest, std::size_t from, std::size_t to) {
+    dest.glyphs.insert(dest.glyphs.end(), source.glyphs.begin() + static_cast<std::ptrdiff_t>(from),
+                       source.glyphs.begin() + static_cast<std::ptrdiff_t>(to));
+  };
+  auto cut = false;
+  for (std::size_t from = 0; from < source.glyphs.size();) {
+    auto const to = line_end(from);
+    cut = cut || line_width(to) > max_width;
+    from = to;
+  }
+  if (!cut) {
+    return source;
+  }
+  std::string text;
+  utf8::append(text, mark);
+  if (resolve(mark).glyph == 0U) {
+    text = "...";
+  }
+  auto const tail = layout(text, size);
+  auto const tail_width = tail.size.x;
+  auto const line_height = source.lines > 0U ? source.size.y / static_cast<float>(source.lines) : 0.0F;
+  text_layout out;
+  out.lines = source.lines;
+  out.size.y = source.size.y;
+  for (std::size_t from = 0; from < source.glyphs.size();) {
+    auto const to = line_end(from);
+    if (line_width(to) <= max_width) {
+      copy(out, from, to);
+      out.size.x = std::max(out.size.x, line_width(to));
+      from = to;
+      continue;
+    }
+    auto kept = from;
+    while (kept < to && source.glyphs[kept].pen.x + source.glyphs[kept].advance + tail_width <= max_width) {
+      ++kept;
+    }
+    copy(out, from, kept);
+    auto const pen_x = kept > from ? source.glyphs[kept - 1U].pen.x + source.glyphs[kept - 1U].advance : 0.0F;
+    auto const cluster = kept < to ? source.glyphs[kept].cluster : source.glyphs[to - 1U].cluster;
+    for (auto glyph : tail.glyphs) {
+      glyph.pen.x += pen_x;
+      glyph.pen.y += static_cast<float>(source.glyphs[from].line) * line_height;
+      glyph.cluster = cluster;
+      glyph.line = source.glyphs[from].line;
+      out.glyphs.push_back(glyph);
+    }
+    out.size.x = std::max(out.size.x, pen_x + tail_width);
+    from = to;
+  }
+  return out;
+}
+
+MM_UI_INLINE std::uint64_t font_library::_next_version() noexcept {
+  static std::atomic<std::uint64_t> counter{0};
+  return ++counter;
+}
+
+MM_UI_INLINE auto font_library::_find(char32_t cp, bool color_only) const -> glyph_ref {
+  for (std::size_t i = 0; i < _fonts.size(); ++i) {
+    if (color_only && !_fonts[i]->is_color()) {
+      continue;
+    }
+    if (auto const g = _fonts[i]->glyph_index(cp); g != 0U) {
+      return {static_cast<std::uint32_t>(i), g};
+    }
+  }
+  return {};
+}
+
+MM_UI_INLINE void font_library::_chain_changed() {
+  _resolved.clear();
+  _emoji.clear();
+  _version = _next_version();
+}
+
+MM_UI_INLINE auto font_library::_search(
+    char32_t cp,
+    bool color_only,
+    std::unordered_set<char32_t>& asked) const -> glyph_ref {
+  auto result = _find(cp, color_only);
+  if (result.glyph == 0U && _fallback && asked.insert(cp).second) {
+    result = _adopt(_ask(cp), cp, color_only);
+  }
+  return result;
+}
+
+MM_UI_INLINE auto font_library::_ask(char32_t cp) const -> std::shared_ptr<font_source> {
+  ++_fallback_calls;
+  try {
+    return _fallback(cp);
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+MM_UI_INLINE auto font_library::_adopt(
+    std::shared_ptr<font_source> font,
+    char32_t cp,
+    bool color_only) const -> glyph_ref {
+  if (!font || (color_only && !font->is_color())) {
+    return {};
+  }
+  auto const g = font->glyph_index(cp);
+  if (g == 0U) {
+    return {};
+  }
+  for (std::size_t i = 0; i < _fonts.size(); ++i) {
+    if (_fonts[i] == font) {
+      return {static_cast<std::uint32_t>(i), g};
+    }
+  }
+  _fonts.push_back(std::move(font));
+  return {static_cast<std::uint32_t>(_fonts.size() - 1U), g};
+}
+#endif
 
 // One cluster (utf8::next_cluster) at a time. A letter with marks: the letter,
 // then each mark the font has, drawn on it (no advance). An emoji sequence

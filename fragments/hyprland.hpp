@@ -80,7 +80,9 @@ struct client {
 namespace detail {
 
 // The top-level objects of a JSON array, as text. Strings are skipped.
-[[nodiscard]] inline std::vector<std::string_view> objects(std::string_view json) {
+[[nodiscard]] MM_UI_INLINE std::vector<std::string_view> objects(std::string_view json);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE std::vector<std::string_view> objects(std::string_view json) {
   std::vector<std::string_view> result;
   auto depth = 0;
   auto start = std::size_t{0};
@@ -109,9 +111,12 @@ namespace detail {
   }
   return result;
 }
+#endif
 
 // The text after `"key":` in an object, or empty.
-[[nodiscard]] inline std::string_view value_of(std::string_view object, std::string_view key) {
+[[nodiscard]] MM_UI_INLINE std::string_view value_of(std::string_view object, std::string_view key);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE std::string_view value_of(std::string_view object, std::string_view key) {
   auto const needle = std::string{"\""} + std::string{key} + "\":";
   auto const found = object.find(needle);
   if (found == std::string_view::npos) {
@@ -123,8 +128,11 @@ namespace detail {
   }
   return rest;
 }
+#endif
 
-[[nodiscard]] inline std::string string_of(std::string_view object, std::string_view key) {
+[[nodiscard]] MM_UI_INLINE std::string string_of(std::string_view object, std::string_view key);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE std::string string_of(std::string_view object, std::string_view key) {
   auto rest = value_of(object, key);
   if (rest.empty() || rest.front() != '"') {
     return {};
@@ -141,11 +149,14 @@ namespace detail {
   }
   return text;
 }
+#endif
 
 }  // namespace detail
 
 // The windows of a process, from the reply of `j/clients`.
-[[nodiscard]] inline std::vector<client> parse_clients(std::string_view json, long pid) {
+[[nodiscard]] MM_UI_INLINE std::vector<client> parse_clients(std::string_view json, long pid);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE std::vector<client> parse_clients(std::string_view json, long pid) {
   std::vector<client> result;
   for (auto const object : detail::objects(json)) {
     auto const number = detail::value_of(object, "pid");
@@ -161,24 +172,37 @@ namespace detail {
   }
   return result;
 }
+#endif
 
 // Addresses already hinted for a window of this process. Two windows with
 // the same title each get their own client.
-[[nodiscard]] inline std::vector<std::string>& claimed() {
+[[nodiscard]] MM_UI_INLINE std::vector<std::string>& claimed();
+#ifdef MM_UI_BODIES
+MM_UI_INLINE std::vector<std::string>& claimed() {
   static std::vector<std::string> addresses;
   return addresses;
 }
+#endif
 
-inline void release(std::string_view address) {
+MM_UI_INLINE void release(std::string_view address);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE void release(std::string_view address) {
   std::erase(claimed(), std::string{address});
 }
+#endif
 
 // The client for a window with this title: of this process, with this
 // title, and not taken by another window. The compositor lists clients in
 // the order they were mapped, so equal titles are given out in that order.
-[[nodiscard]] inline std::optional<client> pick(std::vector<client> const& clients, long pid,
+[[nodiscard]] MM_UI_INLINE std::optional<client> pick(std::vector<client> const& clients, long pid,
                                                 std::string_view title,
-                                                std::vector<std::string> const& taken) {
+                                                std::vector<std::string> const& taken);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE std::optional<client> pick(
+    std::vector<client> const& clients,
+    long pid,
+    std::string_view title,
+    std::vector<std::string> const& taken) {
   for (auto const& c : clients) {
     if (c.pid == pid && c.title == title && std::find(taken.begin(), taken.end(), c.address) == taken.end()) {
       return c;
@@ -186,6 +210,7 @@ inline void release(std::string_view address) {
   }
   return std::nullopt;
 }
+#endif
 
 // When to ask the compositor again, on a time basis (seconds, any clock the
 // caller keeps). It starts after the first presented frame: the first try is
@@ -200,32 +225,15 @@ public:
   [[nodiscard]] bool started() const noexcept { return _started; }
   [[nodiscard]] bool finished() const noexcept { return _finished; }
 
-  void start(double now) noexcept {
-    if (!_started) {
-      _started = true;
-      _begin = now;
-      _next = now;
-    }
-  }
+  void start(double now) noexcept;
 
   // True when a try is due now.
-  [[nodiscard]] bool due(double now) const noexcept {
-    return _started && !_finished && now >= _next;
-  }
+  [[nodiscard]] bool due(double now) const noexcept;
 
   // Seconds until the next try, or a negative number when nothing is waiting.
-  [[nodiscard]] double wait(double now) const noexcept {
-    return !_started || _finished ? -1.0 : std::max(0.0, _next - now);
-  }
+  [[nodiscard]] double wait(double now) const noexcept;
 
-  void failed(double now) noexcept {
-    if (now - _begin >= limit) {
-      _finished = true;
-      return;
-    }
-    _next = now + _wait;
-    _wait = std::min(_wait * 2.0, longest_wait);
-  }
+  void failed(double now) noexcept;
 
   void succeeded() noexcept { _finished = true; }
 
@@ -237,27 +245,65 @@ private:
   double _wait{first_wait};
 };
 
-inline void dispatch(std::string const& code) { (void)request("/dispatch " + code); }
+#ifdef MM_UI_BODIES
+MM_UI_INLINE void retry_timer::start(double now) noexcept {
+  if (!_started) {
+    _started = true;
+    _begin = now;
+    _next = now;
+  }
+}
 
-inline void float_window(client const& c) {
+MM_UI_INLINE bool retry_timer::due(double now) const noexcept {
+  return _started && !_finished && now >= _next;
+}
+
+MM_UI_INLINE double retry_timer::wait(double now) const noexcept {
+  return !_started || _finished ? -1.0 : std::max(0.0, _next - now);
+}
+
+MM_UI_INLINE void retry_timer::failed(double now) noexcept {
+  if (now - _begin >= limit) {
+    _finished = true;
+    return;
+  }
+  _next = now + _wait;
+  _wait = std::min(_wait * 2.0, longest_wait);
+}
+#endif
+
+MM_UI_INLINE void dispatch(std::string const& code);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE void dispatch(std::string const& code) { (void)request("/dispatch " + code); }
+#endif
+
+MM_UI_INLINE void float_window(client const& c);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE void float_window(client const& c) {
   dispatch("hl.dsp.window.float({ action = \"enable\", window = \"address:" + c.address + "\" })");
 }
+#endif
 
 // Hyprland picks its own size when it floats a mapped window and ignores the size
 // a client asks for: used once, to give a floated fit window its size back. Logical pixels.
-inline void resize_window(std::string const& address, int width, int height) {
+MM_UI_INLINE void resize_window(std::string const& address, int width, int height);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE void resize_window(std::string const& address, int width, int height) {
   if (address.empty()) {
     return;
   }
   dispatch("hl.dsp.window.resize({ x = " + std::to_string(width) + ", y = " + std::to_string(height) +
            ", window = \"address:" + address + "\" })");
 }
+#endif
 
 // No border, no shadow, and the window rounded like the element it is: the
 // compositor blurs and clips the window by its own rounding (its default is
 // not ours), so with a smaller one the blur shows in the corners outside the
 // element's arc. `radius` is in logical pixels.
-inline void make_card(client const& c, float radius) {
+MM_UI_INLINE void make_card(client const& c, float radius);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE void make_card(client const& c, float radius) {
   auto const rounding = std::to_string(static_cast<int>(radius + 0.5F));
   for (auto const& [prop, value] : {std::pair<char const*, std::string>{"border_size", "0"},
                                     {"no_shadow", "1"},
@@ -266,12 +312,19 @@ inline void make_card(client const& c, float radius) {
              "\", window = \"address:" + c.address + "\" })");
   }
 }
+#endif
 
 // Applies the hints to the window of this process with this title. Returns
 // its address when the window was found (so the caller can stop asking), and
 // the address stays claimed until release().
-inline std::optional<std::string> hint(std::string_view title, bool want_float, bool card,
-                                       float card_radius = 10.0F) {
+MM_UI_INLINE std::optional<std::string> hint(std::string_view title, bool want_float, bool card,
+                                       float card_radius = 10.0F);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE std::optional<std::string> hint(
+    std::string_view title,
+    bool want_float,
+    bool card,
+    float card_radius) {
   auto const pid = static_cast<long>(::getpid());
   auto found = pick(parse_clients(request("j/clients"), pid), pid, title, claimed());
   if (!found) {
@@ -286,5 +339,6 @@ inline std::optional<std::string> hint(std::string_view title, bool want_float, 
   }
   return found->address;
 }
+#endif
 
 }  // namespace mm::ui::hyprland

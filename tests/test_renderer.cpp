@@ -220,9 +220,58 @@ void test_damaged() {
   check(r.ctx.native().live_objects() >= before, "damaged: a new size makes a new scene image");
 }
 
+// The rounded clip is a push constant of the main shader: set once at the start
+// of a pass (no clip), then again only when a command has another one.
+void test_round_clip() {
+  rig r;
+  auto pushes = [&](draw_list const& list) {
+    (void)r.frame(list);
+    auto n = 0;
+    for (auto const kind : r.ctx.native().submitted().back()) {
+      n += kind == gfx::command_kind::push_constants ? 1 : 0;
+    }
+    return n;
+  };
+  draw_list plain;
+  plain.add_shape({0, 0, 100, 100}, {1, 0, 0, 1}, {}, 0.0F, 0.0F);
+  plain.push_clip({10, 10, 50, 50});
+  plain.add_shape({0, 0, 100, 100}, {0, 1, 0, 1}, {}, 0.0F, 0.0F);
+  plain.pop_clip();
+  auto const base = pushes(plain);
+  check(base == 2, "round clip: a frame without one pushes the matrices and an empty clip, once");
+  draw_list round;
+  round.add_shape({0, 0, 100, 100}, {1, 0, 0, 1}, {}, 0.0F, 0.0F);
+  round.push_clip({10, 10, 50, 50}, 8.0F);
+  round.add_shape({0, 0, 100, 100}, {0, 1, 0, 1}, {}, 0.0F, 0.0F);
+  round.add_shape({5, 5, 10, 10}, {0, 0, 1, 1}, {}, 0.0F, 0.0F);
+  round.pop_clip();
+  round.add_shape({0, 0, 20, 20}, {1, 1, 1, 1}, {}, 0.0F, 0.0F);
+  check(pushes(round) == base + 2, "round clip: one push to enter it, one to leave it");
+  draw_list two;
+  two.push_clip({10, 10, 50, 50}, 8.0F);
+  two.add_shape({0, 0, 100, 100}, {0, 1, 0, 1}, {}, 0.0F, 0.0F);
+  two.pop_clip();
+  two.push_clip({10, 10, 50, 50}, 8.0F);
+  two.add_shape({0, 0, 100, 100}, {0, 1, 0, 1}, {}, 0.0F, 0.0F);
+  two.pop_clip();
+  check(pushes(two) == base + 1, "round clip: the same clip twice in a row is pushed once");
+  draw_list glass;
+  glass.push_clip({10, 10, 80, 80}, 8.0F);
+  glass.add_shape({0, 0, 100, 100}, {0, 1, 0, 1}, {}, 0.0F, 0.0F);
+  glass.add_blur({20, 20, 40, 40}, 4.0F, blur_style{.radius = 6.0F});
+  glass.end_blur();
+  glass.add_shape({0, 0, 100, 100}, {0, 0, 1, 1}, {}, 0.0F, 0.0F);
+  glass.pop_clip();
+  check(pushes(glass) >= 3, "round clip: a glass pass in between does not lose the clip");
+  draw_list gradient;
+  gradient.add_gradient_shape({0, 0, 100, 40}, {.from = {1, 0, 0, 1}, .to = {0, 0, 1, 1}}, {}, 0.0F, 6.0F);
+  check(pushes(gradient) == base, "gradient: no extra state in the renderer");
+}
+
 }  // namespace
 
 int main() {
+  test_round_clip();
   test_damaged();
   test_passes();
   if (g_failures == 0) {

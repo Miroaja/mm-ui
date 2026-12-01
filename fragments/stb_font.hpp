@@ -40,70 +40,19 @@ class stb_font final : public font_source {
 public:
   // From the bytes of a .ttf/.otf file. Null if stb cannot read them.
   [[nodiscard]] static std::shared_ptr<stb_font> from_memory(std::vector<unsigned char> data,
-                                                             int index = 0) {
-    auto font = std::shared_ptr<stb_font>{new stb_font};
-    font->_data = std::move(data);
-    auto const offset = stbtt_GetFontOffsetForIndex(font->_data.data(), index);
-    if (offset < 0 || stbtt_InitFont(&font->_info, font->_data.data(), offset) == 0) {
-      return nullptr;
-    }
-    return font;
-  }
+                                                             int index = 0);
 
-  [[nodiscard]] static std::shared_ptr<stb_font> from_file(std::string const& path, int index = 0) {
-    auto data = detail::read_file(path);
-    if (!data || data->size() < 12U) {
-      return nullptr;
-    }
-    return from_memory(std::move(*data), index);
-  }
+  [[nodiscard]] static std::shared_ptr<stb_font> from_file(std::string const& path, int index = 0);
 
-  [[nodiscard]] std::uint32_t glyph_index(char32_t cp) const override {
-    return static_cast<std::uint32_t>(stbtt_FindGlyphIndex(&_info, static_cast<int>(cp)));
-  }
+  [[nodiscard]] std::uint32_t glyph_index(char32_t cp) const override;
 
-  [[nodiscard]] float advance(std::uint32_t glyph, float size) const override {
-    int advance_width = 0;
-    int bearing = 0;
-    stbtt_GetGlyphHMetrics(&_info, static_cast<int>(glyph), &advance_width, &bearing);
-    return static_cast<float>(advance_width) * _scale(size);
-  }
+  [[nodiscard]] float advance(std::uint32_t glyph, float size) const override;
 
-  [[nodiscard]] font_metrics metrics(float size) const override {
-    int ascent = 0;
-    int descent = 0;
-    int gap = 0;
-    stbtt_GetFontVMetrics(&_info, &ascent, &descent, &gap);
-    auto const s = _scale(size);
-    return {static_cast<float>(ascent) * s, static_cast<float>(-descent) * s, static_cast<float>(gap) * s};
-  }
+  [[nodiscard]] font_metrics metrics(float size) const override;
 
-  [[nodiscard]] glyph_image rasterize(std::uint32_t glyph, float size) const override {
-    glyph_image out;
-    auto const s = _scale(size);
-    int x0 = 0;
-    int y0 = 0;
-    int x1 = 0;
-    int y1 = 0;
-    stbtt_GetGlyphBitmapBox(&_info, static_cast<int>(glyph), s, s, &x0, &y0, &x1, &y1);
-    out.bearing_x = x0;
-    out.bearing_y = y0;
-    out.width = x1 - x0;
-    out.height = y1 - y0;
-    if (out.width <= 0 || out.height <= 0 || out.width > 4096 || out.height > 4096) {
-      out.width = out.height = 0;
-      return out;
-    }
-    out.coverage.assign(static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height), 0U);
-    stbtt_MakeGlyphBitmap(&_info, out.coverage.data(), out.width, out.height, out.width, s, s,
-                          static_cast<int>(glyph));
-    return out;
-  }
+  [[nodiscard]] glyph_image rasterize(std::uint32_t glyph, float size) const override;
 
-  [[nodiscard]] float kerning(std::uint32_t a, std::uint32_t b, float size) const override {
-    return static_cast<float>(stbtt_GetGlyphKernAdvance(&_info, static_cast<int>(a), static_cast<int>(b))) *
-           _scale(size);
-  }
+  [[nodiscard]] float kerning(std::uint32_t a, std::uint32_t b, float size) const override;
 
 private:
   stb_font() = default;
@@ -115,10 +64,81 @@ private:
   stbtt_fontinfo _info{};
 };
 
+#ifdef MM_UI_BODIES
+MM_UI_INLINE auto stb_font::from_memory(
+    std::vector<unsigned char> data,
+    int index) -> std::shared_ptr<stb_font> {
+  auto font = std::shared_ptr<stb_font>{new stb_font};
+  font->_data = std::move(data);
+  auto const offset = stbtt_GetFontOffsetForIndex(font->_data.data(), index);
+  if (offset < 0 || stbtt_InitFont(&font->_info, font->_data.data(), offset) == 0) {
+    return nullptr;
+  }
+  return font;
+}
+
+MM_UI_INLINE auto stb_font::from_file(std::string const& path, int index) -> std::shared_ptr<stb_font> {
+  auto data = detail::read_file(path);
+  if (!data || data->size() < 12U) {
+    return nullptr;
+  }
+  return from_memory(std::move(*data), index);
+}
+
+MM_UI_INLINE std::uint32_t stb_font::glyph_index(char32_t cp) const {
+  return static_cast<std::uint32_t>(stbtt_FindGlyphIndex(&_info, static_cast<int>(cp)));
+}
+
+MM_UI_INLINE float stb_font::advance(std::uint32_t glyph, float size) const {
+  int advance_width = 0;
+  int bearing = 0;
+  stbtt_GetGlyphHMetrics(&_info, static_cast<int>(glyph), &advance_width, &bearing);
+  return static_cast<float>(advance_width) * _scale(size);
+}
+
+MM_UI_INLINE auto stb_font::metrics(float size) const -> font_metrics {
+  int ascent = 0;
+  int descent = 0;
+  int gap = 0;
+  stbtt_GetFontVMetrics(&_info, &ascent, &descent, &gap);
+  auto const s = _scale(size);
+  return {static_cast<float>(ascent) * s, static_cast<float>(-descent) * s, static_cast<float>(gap) * s};
+}
+
+MM_UI_INLINE auto stb_font::rasterize(std::uint32_t glyph, float size) const -> glyph_image {
+  glyph_image out;
+  auto const s = _scale(size);
+  int x0 = 0;
+  int y0 = 0;
+  int x1 = 0;
+  int y1 = 0;
+  stbtt_GetGlyphBitmapBox(&_info, static_cast<int>(glyph), s, s, &x0, &y0, &x1, &y1);
+  out.bearing_x = x0;
+  out.bearing_y = y0;
+  out.width = x1 - x0;
+  out.height = y1 - y0;
+  if (out.width <= 0 || out.height <= 0 || out.width > 4096 || out.height > 4096) {
+    out.width = out.height = 0;
+    return out;
+  }
+  out.coverage.assign(static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height), 0U);
+  stbtt_MakeGlyphBitmap(&_info, out.coverage.data(), out.width, out.height, out.width, s, s,
+                        static_cast<int>(glyph));
+  return out;
+}
+
+MM_UI_INLINE float stb_font::kerning(std::uint32_t a, std::uint32_t b, float size) const {
+  return static_cast<float>(stbtt_GetGlyphKernAdvance(&_info, static_cast<int>(a), static_cast<int>(b))) *
+         _scale(size);
+}
+#endif
+
 // The file of a system font by fontconfig pattern ("monospace", "Lilex Nerd
 // Font Mono:style=Regular"). Empty if fontconfig is not there. Opt-in helper:
 // an application can also bundle its font and use stb_font::from_memory.
-[[nodiscard]] inline std::string find_system_font(std::string const& pattern) {
+[[nodiscard]] MM_UI_INLINE std::string find_system_font(std::string const& pattern);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE std::string find_system_font(std::string const& pattern) {
   for (auto const ch : pattern) {
     if (ch == '\'' || ch == '\\' || ch == '\n' || ch == '\0' || ch == '\r' || ch == '`' || ch == '$') {
       return {};
@@ -138,10 +158,13 @@ private:
   }
   return result;
 }
+#endif
 
 // A font file as a font_source: an outline font through stb, or else a colour
 // bitmap font (CBDT/CBLC). Null when it is neither.
-[[nodiscard]] inline std::shared_ptr<font_source> load_font_file(std::string const& path) {
+[[nodiscard]] MM_UI_INLINE std::shared_ptr<font_source> load_font_file(std::string const& path);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE std::shared_ptr<font_source> load_font_file(std::string const& path) {
   if (path.empty()) {
     return nullptr;
   }
@@ -150,6 +173,7 @@ private:
   }
   return color_font::from_file(path);
 }
+#endif
 
 // Opt-in provider for font_library::set_fallback: asks fontconfig
 // (`fc-match -f '%{file}' ':charset=1f600'`) for a font that has the code
@@ -157,7 +181,9 @@ private:
 // code point, so the font is checked. Emoji are asked for a colour font first
 // (`:color=true`). Files are loaded once (a miss too), so one font serves all
 // its code points. Without fontconfig it finds nothing.
-[[nodiscard]] inline font_library::fallback_provider fontconfig_fallback() {
+[[nodiscard]] MM_UI_INLINE font_library::fallback_provider fontconfig_fallback();
+#ifdef MM_UI_BODIES
+MM_UI_INLINE font_library::fallback_provider fontconfig_fallback() {
   struct state {
     std::unordered_map<std::string, std::shared_ptr<font_source>> files;
   };
@@ -189,5 +215,6 @@ private:
     return nullptr;
   };
 }
+#endif
 
 }  // namespace mm::ui

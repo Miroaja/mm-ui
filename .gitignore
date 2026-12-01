@@ -5,5 +5,7 @@ build/
 resume
 TODO.md
 DONE.md
+DONE.md
 **/CLAUDE.md
 *.orig
+build_*/
