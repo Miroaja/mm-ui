@@ -1,7 +1,7 @@
 // The renderer on the null backend of mm::gfx: which passes and images a frame
 // needs, with and without blur. (Pixels: see probe --blur.)
 
-#include <mm/gfx.hpp>
+#include <mm/gfx_null.hpp>
 
 #include <cstdio>
 

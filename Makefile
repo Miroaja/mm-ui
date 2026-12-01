@@ -87,8 +87,8 @@ $(eval $(call pch_rule,core_bench,,-O3 -march=native -DNDEBUG))
 $(eval $(call pch_rule,test_ui,MM_UI_SDL MM_UI_HYPRLAND,$$(CXXFLAGS)))
 $(eval $(call pch_rule,text,MM_UI_STB_FONT,$$(CXXFLAGS)))
 $(eval $(call pch_rule,text_san,MM_UI_STB_FONT,$$(SAN_FLAGS)))
-$(eval $(call pch_rule,demo,MM_UI_GUI MM_UI_STB_FONT MM_UI_HYPRLAND MM_UI_LAYER MM_UI_DND MM_UI_DIALOG,$$(CXXFLAGS)))
-$(eval $(call pch_rule,probe,MM_UI_GUI MM_UI_STB_FONT MM_UI_LAYER MM_UI_DND,$$(CXXFLAGS)))
+$(eval $(call pch_rule,demo,MM_UI_GUI MM_UI_HYPRLAND MM_UI_LAYER MM_UI_DND,$$(CXXFLAGS)))
+$(eval $(call pch_rule,probe,MM_UI_GUI MM_UI_LAYER MM_UI_DND,$$(CXXFLAGS)))
 
 # pch_use(name): the prerequisite and the option of a target.
 ifeq ($(PCH),1)
@@ -106,7 +106,7 @@ all: check
 $(GFX_HEADER): $(wildcard $(GFX)/*.hpp) $(GFX)/Makefile
 	$(MAKE) -C $(GFX) unified BUILD=$(abspath $(BUILD))/gfx
 	@mkdir -p $(dir $@)
-	cp $(BUILD)/gfx/gfx.hpp $@
+	cp $(BUILD)/gfx/gfx.hpp $(BUILD)/gfx/gfx_null.hpp $(dir $@)
 
 $(BUILD)/test_ui: tests/test_ui.cpp $(UNIFIED) $(call pch_dep,test_ui)
 	@mkdir -p $(BUILD)
@@ -124,7 +124,7 @@ $(BUILD)/probe: examples/probe.cpp $(UNIFIED) $(call pch_dep,probe)
 # uninitialised with the null backend (the Vulkan build has no such message).
 $(BUILD)/test_renderer: tests/test_renderer.cpp $(UNIFIED)
 	@mkdir -p $(BUILD)
-	$(CXX) $(CXXSTD) $(CXXFLAGS) $(WARN) -Wno-maybe-uninitialized -DMM_GFX_NULL -I$(GFX_INC) $< -o $@
+	$(CXX) $(CXXSTD) $(CXXFLAGS) $(WARN) -Wno-maybe-uninitialized -I$(GFX_INC) $< -o $@
 
 $(BUILD)/test_text: tests/test_text.cpp tests/test_png_data.hpp $(UNIFIED) $(call pch_dep,text)
 	@mkdir -p $(BUILD)
@@ -165,9 +165,11 @@ bench: $(BUILD)/bench_layout
 	$(BUILD)/bench_layout
 
 # One header from the dev headers (quoted includes between them are dropped).
-# The parts are opt-in: MM_UI_STB_FONT, MM_UI_HYPRLAND, MM_UI_GFX, MM_UI_SDL,
-# MM_UI_GUI (the window host: it needs and selects the Vulkan and SDL3 parts
-# of mm::gfx). The stb headers are not spliced in: see STB_FILES.
+# The user flags are MM_UI_GUI, MM_UI_HYPRLAND, MM_UI_LAYER, MM_UI_DND (see
+# tools/splice.sh). The parts that MM_UI_GUI turns on (MM_UI_GFX, MM_UI_SDL,
+# MM_UI_DIALOG, MM_UI_STB_FONT, MM_UI_COLOR_FONT) are internal: tests define
+# one alone to use it without a window. The stb headers are not spliced in:
+# see STB_FILES.
 STRIP := -e '/^[[:space:]]*\#pragma once/d' -e '/^[[:space:]]*\#include "[a-z_]*\.hpp"/d'
 unified: $(UNIFIED) $(BUILD)/compile_commands.json
 
@@ -219,11 +221,11 @@ $(BUILD)/test_unified_core: tests/test_unified.cpp $(UNIFIED) $(call pch_dep,cor
 	$(CXX) $(CXXSTD) $(call pch_opt,core) $(CXXFLAGS) $(WARN) -I$(GFX_INC) $< -o $@
 
 $(BUILD)/test_unified_full: tests/test_unified.cpp $(UNIFIED)
-	$(CXX) $(CXXSTD) $(CXXFLAGS) $(WARN) -I$(GFX_INC) -DMM_UI_STB_FONT -DMM_UI_HYPRLAND -DMM_UI_GUI -DMM_UI_LAYER -DMM_UI_DND $< -o $@ -lSDL3 -lvulkan -lwayland-client
+	$(CXX) $(CXXSTD) $(CXXFLAGS) $(WARN) -I$(GFX_INC) -DMM_UI_HYPRLAND -DMM_UI_GUI -DMM_UI_LAYER -DMM_UI_DND $< -o $@ -lSDL3 -lvulkan -lwayland-client
 
 # Two translation units: one defines MM_UI_IMPLEMENTATION, the other sees
 # declarations only. Once with the core, once with every part.
-SPLIT_FULL_FLAGS := -DMM_UI_STB_FONT -DMM_UI_HYPRLAND -DMM_UI_GUI -DMM_UI_LAYER -DMM_UI_DND
+SPLIT_FULL_FLAGS := -DMM_UI_HYPRLAND -DMM_UI_GUI -DMM_UI_LAYER -DMM_UI_DND
 $(BUILD)/split_a.o: tests/test_split_a.cpp tests/test_split.hpp $(UNIFIED)
 	$(CXX) $(CXXSTD_BASE) $(CXXFLAGS) $(WARN) -I$(GFX_INC) -c $< -o $@
 $(BUILD)/split_b.o: tests/test_split_b.cpp tests/test_split.hpp $(UNIFIED)

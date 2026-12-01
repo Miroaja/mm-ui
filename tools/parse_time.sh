@@ -9,7 +9,7 @@ cxx=${CXX:-g++}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '#include <mm/ui.hpp>\n' > "$tmp/core.cpp"
-printf '#define MM_UI_GUI\n#define MM_UI_STB_FONT\n#define MM_UI_HYPRLAND\n#define MM_UI_LAYER\n#define MM_UI_DND\n#include <mm/ui.hpp>\n' > "$tmp/full.cpp"
+printf '#define MM_UI_GUI\n#define MM_UI_HYPRLAND\n#define MM_UI_LAYER\n#define MM_UI_DND\n#include <mm/ui.hpp>\n' > "$tmp/full.cpp"
 best() {  # file flags
   local b=999 t
   for _ in 1 2 3; do

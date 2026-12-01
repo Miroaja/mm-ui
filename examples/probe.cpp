@@ -102,7 +102,6 @@
 #include <vector>
 
 #define MM_UI_GUI
-#define MM_UI_STB_FONT
 #define MM_UI_LAYER
 #define MM_UI_DND
 #include <mm/ui.hpp>

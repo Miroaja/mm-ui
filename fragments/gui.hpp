@@ -29,15 +29,7 @@
 // declares a layer surface (a bar, a panel, an overlay) in the same way.
 //
 // A window is drawn by the window() call that declares it, so the loop body
-// is the frame. Include this header before any other mm::gfx header: it
-// selects the Vulkan and SDL parts of mm::gfx.
-
-#ifndef MM_GFX_VULKAN
-#define MM_GFX_VULKAN
-#endif
-#ifndef MM_GFX_SDL
-#define MM_GFX_SDL
-#endif
+// is the frame.
 
 #include <vulkan/vulkan.h>
 

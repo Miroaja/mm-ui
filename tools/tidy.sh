@@ -10,10 +10,8 @@ tu=$build/tidy_tu.cpp
 mkdir -p "$build"
 cat > "$tu" <<'EOF'
 #define MM_UI_GUI
-#define MM_UI_STB_FONT
 #define MM_UI_LAYER
 #define MM_UI_DND
-#define MM_UI_DIALOG
 #include <mm/ui.hpp>
 int main() { return 0; }
 EOF

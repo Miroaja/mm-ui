@@ -1,9 +1,12 @@
 #pragma once
 
-// mm::ui renderer for mm::gfx. It works with any gfx backend. Include
-// <mm/gfx.hpp> with the backend macros you need before this header.
+// mm::ui renderer for mm::gfx. It works with any gfx backend. With MM_UI_GUI
+// the Vulkan backend of <mm/gfx.hpp> is used. A test can include
+// <mm/gfx_null.hpp> first and define MM_UI_GFX (internal, for tests).
 
+#if !defined(MM_GFX_CORE_SPLICED)
 #include <mm/gfx.hpp>
+#endif
 
 #include <algorithm>
 #include <array>

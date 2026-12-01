@@ -16,13 +16,13 @@ entry() {  # file extra-flags
 {
   printf '[\n'
   for f in "$root"/fragments/*.hpp; do
-    entry "$f" "-xc++-header -DMM_GFX_VULKAN -DMM_GFX_SDL"
+    entry "$f" "-xc++-header -DMM_UI_GUI -DMM_UI_HYPRLAND -DMM_UI_LAYER -DMM_UI_DND"
   done
   for f in "$root"/tests/*.cpp "$root"/examples/*.cpp; do
     case $f in
-      */test_renderer.cpp) flags="-DMM_GFX_NULL" ;;
+      */test_renderer.cpp) flags="-DMM_UI_GFX" ;;
       */demo.cpp) flags="-DMM_UI_HYPRLAND" ;;
-      */test_unified.cpp) flags="-DMM_UI_STB_FONT -DMM_UI_HYPRLAND -DMM_UI_GUI" ;;
+      */test_unified.cpp) flags="-DMM_UI_GUI -DMM_UI_HYPRLAND -DMM_UI_LAYER -DMM_UI_DND" ;;
       *) flags="" ;;
     esac
     entry "$f" "$flags"

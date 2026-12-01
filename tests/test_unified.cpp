@@ -37,7 +37,7 @@ int main() {
   check(!ui.draw_data().commands().empty(), "unified: the core draws");
   check(ui.presented_of("p").w > 80.0F, "unified: the layout runs");
 
-#if defined(MM_UI_STB_FONT)
+#if defined(MM_UI_GUI)
   font_library fonts;
   auto const path = find_system_font("sans");
   if (auto font = path.empty() ? nullptr : stb_font::from_file(path)) {

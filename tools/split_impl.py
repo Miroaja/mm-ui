@@ -34,17 +34,10 @@ ORDER = ("math anim input shortcut layout dock layout_save draw damage text imag
 SKIP_FRAGMENTS = {"math", "anim", "input", "shaders"}
 
 DRIVER = """#define MM_UI_GUI
-#define MM_UI_GFX
-#define MM_UI_SDL
-#define MM_UI_DIALOG
-#define MM_UI_STB_FONT
-#define MM_UI_COLOR_FONT
 #define MM_UI_HYPRLAND
 #define MM_UI_LAYER
 #define MM_UI_DND
 #define MM_UI_HEADER_ONLY
-#define MM_GFX_VULKAN
-#define MM_GFX_SDL
 #include <vulkan/vulkan.h>
 #include <SDL3/SDL.h>
 """ + "".join('#include "%s.hpp"\n' % n for n in ORDER)
