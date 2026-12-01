@@ -118,6 +118,39 @@ void test_compositor_blur() {
   check(region.size() == 1U && region[0].w >= 60 && region[0].h >= 40, "compositor blur: it becomes a region of the surface");
 }
 
+void test_rounded_region() {
+  std::vector<rect> const rects{{10.0F, 10.0F, 40.0F, 30.0F}};
+  std::vector<float> const radii{10.0F};
+  auto const region = layer::rounded_region_of(rects, radii, {100.0F, 100.0F});
+  auto covered = [&](int x, int y) {
+    for (auto const& r : region) {
+      if (x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h) {
+        return true;
+      }
+    }
+    return false;
+  };
+  check(!covered(10, 10) && !covered(49, 10) && !covered(10, 39) && !covered(49, 39),
+        "rounded region: the four corner pixels are outside");
+  check(covered(30, 10) && covered(30, 39) && covered(10, 25) && covered(49, 25) && covered(30, 25),
+        "rounded region: edges and the middle are inside");
+  auto const plain = layer::rounded_region_of(rects, {}, {100.0F, 100.0F});
+  check(plain.size() == 1U && plain[0] == layer::int_rect{10, 10, 40, 30}, "rounded region: radius 0 is the rectangle");
+  long outside_hits = 0;
+  for (int y = 10; y < 40; ++y) {
+    for (int x = 10; x < 50; ++x) {
+      auto const cx = std::clamp(static_cast<double>(x) + 0.5, 20.0, 40.0);
+      auto const cy = std::clamp(static_cast<double>(y) + 0.5, 20.0, 30.0);
+      auto const dx = static_cast<double>(x) + 0.5 - cx;
+      auto const dy = static_cast<double>(y) + 0.5 - cy;
+      if (dx * dx + dy * dy > 100.0 && covered(x, y)) {
+        ++outside_hits;
+      }
+    }
+  }
+  check(outside_hits == 0, "rounded region: no pixel outside the corner circle is in it");
+}
+
 void test_layer_glass() {
   auto const panel_frames = [](context& ui, layer_options const& options, bool override_in_body) {
     ui.theme.fade_first_frame = false;
@@ -196,6 +229,7 @@ int main() {
   test_slide();
   test_region();
   test_compositor_blur();
+  test_rounded_region();
   test_layer_glass();
   test_pointer_regions();
   if (g_failures == 0) {

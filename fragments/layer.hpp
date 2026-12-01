@@ -182,6 +182,47 @@ struct int_rect {
 // The rectangles of an input region: each rounded outward, cut to the
 // surface, empty ones dropped.
 [[nodiscard]] MM_UI_INLINE std::vector<int_rect> region_of(std::span<rect const> rects, vec2 size);
+// The same with rounded corners: a rectangle with radius r becomes a middle
+// block and one row per pixel on the top and the bottom, each row inset by what
+// the corner circle cuts (rounded up, so the region stays inside the shape).
+// `radii` may be shorter than `rects`; a missing radius is 0.
+[[nodiscard]] MM_UI_INLINE std::vector<int_rect> rounded_region_of(std::span<rect const> rects,
+                                                                    std::span<float const> radii, vec2 size);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE std::vector<int_rect> rounded_region_of(std::span<rect const> rects, std::span<float const> radii,
+                                                      vec2 size) {
+  std::vector<int_rect> out;
+  for (std::size_t i = 0; i < rects.size(); ++i) {
+    auto const radius = i < radii.size() && std::isfinite(radii[i]) ? std::max(0.0F, radii[i]) : 0.0F;
+    auto const box = region_of(std::span<rect const>{&rects[i], 1U}, size);
+    if (box.empty()) {
+      continue;
+    }
+    auto const b = box.front();
+    auto const rows = std::min(static_cast<int>(std::ceil(radius)), b.h / 2);
+    if (rows <= 0) {
+      out.push_back(b);
+      continue;
+    }
+    auto const r = static_cast<double>(radius);
+    for (int row = 0; row < rows; ++row) {
+      auto const dy = r - (static_cast<double>(row) + 0.5);
+      auto const cut = r - std::sqrt(std::max(0.0, r * r - dy * dy));
+      auto const inset = std::min(static_cast<int>(std::ceil(cut)), b.w / 2);
+      if (b.w - 2 * inset <= 0) {
+        continue;
+      }
+      out.push_back({b.x + inset, b.y + row, b.w - 2 * inset, 1});
+      out.push_back({b.x + inset, b.y + b.h - 1 - row, b.w - 2 * inset, 1});
+    }
+    if (b.h - 2 * rows > 0) {
+      out.push_back({b.x, b.y + rows, b.w, b.h - 2 * rows});
+    }
+  }
+  return out;
+}
+#endif
+
 #ifdef MM_UI_BODIES
 MM_UI_INLINE std::vector<int_rect> region_of(std::span<rect const> rects, vec2 size) {
   std::vector<int_rect> out;

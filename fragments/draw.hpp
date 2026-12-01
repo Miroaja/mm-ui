@@ -280,6 +280,8 @@ public:
   [[nodiscard]] std::span<draw_command const> commands() const noexcept;
   // The visible rectangles of the nodes with `blur_mode::compositor`.
   [[nodiscard]] std::span<rect const> compositor_blurs() const noexcept;
+  // The corner radius of each of those rectangles (0 where the node is clipped).
+  [[nodiscard]] std::span<float const> compositor_blur_radii() const noexcept;
 
   [[nodiscard]] std::span<blur_command const> blurs() const noexcept;
   [[nodiscard]] style_record const& style_of(instance const& item) const noexcept {
@@ -318,6 +320,7 @@ private:
   std::vector<draw_command> _commands;
   std::vector<blur_command> _blurs;
   std::vector<rect> _compositor_blurs;
+  std::vector<float> _compositor_radii;
   std::vector<std::uint32_t> _open_blurs;
   bool _sealed{false};  // the last command must not take more (end of a blur scope)
   struct clip_state {
@@ -340,6 +343,7 @@ MM_UI_INLINE void draw_list::clear() noexcept {
   _commands.clear();
   _blurs.clear();
   _compositor_blurs.clear();
+  _compositor_radii.clear();
   _open_blurs.clear();
   _sealed = false;
   _clips.clear();
@@ -444,7 +448,10 @@ MM_UI_INLINE bool draw_list::add_blur(rect area, float corner_radius, blur_style
   }
   auto const r = std::clamp(corner_radius, 0.0F, std::min(area.w, area.h) * 0.5F);
   if (style.mode == blur_mode::compositor) {
-    _compositor_blurs.push_back(intersect(area, _clip));
+    auto const visible = intersect(area, _clip);
+    auto const whole = detail::same_bits(visible, area);
+    _compositor_blurs.push_back(visible);
+    _compositor_radii.push_back(whole ? r : 0.0F);
     return false;
   }
   auto const tint = pack_premultiplied(style.tint);
@@ -512,6 +519,8 @@ MM_UI_INLINE auto draw_list::commands() const noexcept -> std::span<draw_command
 }
 
 MM_UI_INLINE auto draw_list::compositor_blurs() const noexcept -> std::span<rect const> { return _compositor_blurs; }
+
+MM_UI_INLINE auto draw_list::compositor_blur_radii() const noexcept -> std::span<float const> { return _compositor_radii; }
 
 MM_UI_INLINE auto draw_list::blurs() const noexcept -> std::span<blur_command const> {
   return _blurs;

@@ -784,7 +784,8 @@ MM_UI_INLINE void native_window::_update_layer(vec2 size, double time) {
   }
   // Nodes with blur_mode::compositor: the compositor blurs behind them.
   if (_layer->can_blur()) {
-    _layer->set_blur(layer::region_of(_ui.draw_data().compositor_blurs(), size));
+    _layer->set_blur(layer::rounded_region_of(_ui.draw_data().compositor_blurs(),
+                                              _ui.draw_data().compositor_blur_radii(), size));
   }
   _layer->flush();
 }
