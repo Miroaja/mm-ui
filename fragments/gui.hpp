@@ -495,6 +495,11 @@ MM_UI_INLINE auto native_window::render(
                       : sdl_input::now();
   _ui.set_fonts(fonts);
   _ui.set_images(images);
+#if defined(MM_UI_LAYER)
+  if (_is_layer()) {
+    layer::apply_glass(_ui.theme, _layer_options);
+  }
+#endif
   _ui.frame(time, metrics.logical, metrics.scale, [&] {
     declare(_ui);
     if (_grip) {

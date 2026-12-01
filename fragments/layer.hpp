@@ -75,11 +75,34 @@ struct layer_options {
   std::optional<std::string> output_name{};
   std::optional<std::uint32_t> output{};
   std::string name_space{"mm-ui"};  // a compositor rule can match it
+  // The glass of the panels in this surface. `blur` is `theme.panel_blur` for
+  // the body: the compositor blurs what is behind the surface (inside the
+  // surface nothing is behind a panel), so its mode is always `compositor`.
+  // `panel_opacity` is `theme.panel_opacity` (the default 0.86 hides most of the
+  // blur). The body may still change the theme. Needs a compositor with
+  // ext-background-effect-v1 that can blur; else the panels are only see-through.
+  std::optional<blur_style> blur{};
+  std::optional<float> panel_opacity{};
   // Set to false when the compositor closes the surface (the output went away).
   bool* open{nullptr};
 };
 
 namespace layer {
+
+// What a layer surface puts in the theme before its body runs.
+MM_UI_INLINE void apply_glass(theme& t, layer_options const& options);
+#ifdef MM_UI_BODIES
+MM_UI_INLINE void apply_glass(theme& t, layer_options const& options) {
+  if (options.blur) {
+    auto glass = *options.blur;
+    glass.mode = blur_mode::compositor;
+    t.panel_blur = glass;
+  }
+  if (options.panel_opacity && std::isfinite(*options.panel_opacity)) {
+    t.panel_opacity = std::clamp(*options.panel_opacity, 0.0F, 1.0F);
+  }
+}
+#endif
 
 // The edge a surface slides off: the one it sticks to when it does not stick
 // to the opposite one (a bar on the top and the sides slides off the top).

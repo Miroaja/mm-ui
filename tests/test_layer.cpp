@@ -3,6 +3,7 @@
 // tests/windows_test.sh (it needs a compositor).
 
 #include <cmath>
+#include <limits>
 #include <cstdio>
 
 #define MM_UI_LAYER
@@ -117,6 +118,58 @@ void test_compositor_blur() {
   check(region.size() == 1U && region[0].w >= 60 && region[0].h >= 40, "compositor blur: it becomes a region of the surface");
 }
 
+void test_layer_glass() {
+  auto const panel_frames = [](context& ui, layer_options const& options, bool override_in_body) {
+    ui.theme.fade_first_frame = false;
+    for (auto i = 0; i < 3; ++i) {
+      layer::apply_glass(ui.theme, options);
+      ui.frame(0.1 * (i + 1), {200.0F, 100.0F}, 1.0F, [&] {
+        if (override_in_body) {
+          ui.theme.panel_blur = std::nullopt;
+        }
+        ui.panel({.id = "p", .width = px(80.0F), .height = px(40.0F)}, [] {});
+      });
+    }
+  };
+  {
+    context plain;
+    panel_frames(plain, layer_options{}, false);
+    check(plain.draw_data().compositor_blurs().empty() && plain.draw_data().blurs().size() == 1U,
+          "layer glass: no option, a panel keeps the in-surface blur");
+  }
+  {
+    context glass;
+    panel_frames(glass, layer_options{.blur = blur_style{.radius = 20.0F}, .panel_opacity = 0.4F}, false);
+    check(glass.draw_data().compositor_blurs().size() == 1U && glass.draw_data().blurs().empty(),
+          "layer glass: a panel asks the compositor, and has no in-surface blur");
+    check(glass.theme.panel_blur && glass.theme.panel_blur->mode == blur_mode::compositor &&
+            std::abs(glass.theme.panel_blur->radius - 20.0F) < 1e-6F,
+          "layer glass: the mode is forced, the rest of the style is kept");
+    check(std::abs(glass.theme.panel_opacity - 0.4F) < 1e-6F, "layer glass: the opacity");
+  }
+  {
+    context forced;
+    panel_frames(forced, layer_options{.blur = blur_style{.mode = blur_mode::z_order}}, false);
+    check(forced.draw_data().compositor_blurs().size() == 1U, "layer glass: z_order in the option becomes compositor");
+  }
+  {
+    theme t;
+    auto const before = t.panel_opacity;
+    layer::apply_glass(t, layer_options{.panel_opacity = std::numeric_limits<float>::quiet_NaN()});
+    check(std::abs(t.panel_opacity - before) < 1e-9F, "layer glass: a NaN opacity is ignored");
+    layer::apply_glass(t, layer_options{.panel_opacity = 7.0F});
+    check(std::abs(t.panel_opacity - 1.0F) < 1e-9F, "layer glass: the opacity is clamped");
+    layer::apply_glass(t, layer_options{.panel_opacity = -2.0F});
+    check(std::abs(t.panel_opacity) < 1e-9F, "layer glass: the opacity is not below 0");
+  }
+  {
+    context over;
+    panel_frames(over, layer_options{.blur = blur_style{}}, true);
+    check(over.draw_data().compositor_blurs().empty() && over.draw_data().blurs().empty(),
+          "layer glass: the body can still change the theme");
+  }
+}
+
 void test_pointer_regions() {
   context ui;
   ui.theme.fade_first_frame = false;
@@ -143,6 +196,7 @@ int main() {
   test_slide();
   test_region();
   test_compositor_blur();
+  test_layer_glass();
   test_pointer_regions();
   if (g_failures == 0) {
     std::puts("layer tests passed");
