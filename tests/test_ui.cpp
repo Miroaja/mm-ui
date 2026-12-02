@@ -4413,6 +4413,25 @@ void test_plot_axis_zoom() {
   check(*off.view_a() == ob, "axis zoom: a disabled plot does not zoom");
 }
 
+// The view of a plot moves with a spring: the window must be asked for frames until it rests
+// (the flag was set before _finish() rebuilt it, so an idle host never drew the animation).
+void test_plot_view_wakes_host() {
+  plot_rig r;
+  r.ui.theme.motion_scale = 1.0F;
+  r.options.view = plot_view{0.0, 10.0, 0.0, 10.0};
+  r.frame(3);
+  r.options.view = plot_view{0.0, 40.0, 0.0, 10.0};
+  r.frame(1);
+  check(r.ui.wants_redraw(), "plot: a moving view asks for the next frame");
+  auto frames = 0;
+  while (r.ui.wants_redraw() && frames < 600) {
+    r.frame(1);
+    ++frames;
+  }
+  check(frames > 1 && frames < 600, "plot: the view comes to rest and the host may sleep again");
+  check(r.ui.plot_view_of(r.plot_id)->x1 > 39.9, "plot: and rests at the new view");
+}
+
 void test_plot_legend() {
   plot_rig2 r;
   std::vector<double> xs, ys, ys2;
@@ -17131,6 +17150,7 @@ int main() {
   test_plot_links();
   test_plot_axis_zoom();
   test_plot_legend();
+  test_plot_view_wakes_host();
   test_disabled();
   test_style_overrides();
   test_style_new_controls();

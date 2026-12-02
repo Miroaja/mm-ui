@@ -11255,8 +11255,9 @@ MM_UI_INLINE bool context::_plot_node(
   if (state.stepped != _frame) {
     state.stepped = _frame;
     auto const channel = _make_channel(_t().response.layout);
+    // _control_moving: _finish() rebuilds _moving from it (a plain _moving = true here was overwritten)
     if (_step(state.blend, channel, 0.001F, _snap)) {
-      _moving = true;
+      _control_moving = true;
     }
   }
   auto const t = static_cast<double>(std::clamp(state.blend.value, 0.0F, 1.0F));
