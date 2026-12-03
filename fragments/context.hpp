@@ -11131,6 +11131,14 @@ MM_UI_INLINE bool context::_plot_node(
   if (!(box_options.fill.a > 0.0F)) {
     box_options.fill = with_alpha_scaled(_t().panel, _t().panel_opacity);
   }
+  // The plot is interactive (wheel, drag) but not a button: its background keeps its colour
+  // under the pointer unless the caller asks for a hot or active colour.
+  if (!box_options.fill_hot) {
+    box_options.fill_hot = box_options.fill;
+  }
+  if (!box_options.fill_active) {
+    box_options.fill_active = box_options.fill;
+  }
   if (box_options.radius <= 0.0F) {
     box_options.radius = _t().radius;
   }

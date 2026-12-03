@@ -4413,6 +4413,34 @@ void test_plot_axis_zoom() {
   check(*off.view_a() == ob, "axis zoom: a disabled plot does not zoom");
 }
 
+// The plot is interactive but not a button: its background keeps its colour under the pointer.
+void test_plot_background_keeps_colour() {
+  plot_rig r;
+  r.ui.theme.motion_scale = 0.0F;
+  r.frame(4);
+  auto const area = r.area();
+  auto background = [&] {
+    auto const& d = r.ui.draw_data();
+    for (auto const& item : d.instances()) {
+      if (std::abs(item.x - area.x) < 0.6F && std::abs(item.y - area.y) < 0.6F && std::abs(item.w - area.w) < 0.6F &&
+          std::abs(item.h - area.h) < 0.6F) {
+        return d.style_of(item).fill;
+      }
+    }
+    return std::uint32_t{0};
+  };
+  auto const before = background();
+  check(before != 0U, "plot background: found the box of the plot");
+  move_to(r.ui, r.clock, area.x + area.w * 0.5F, area.y + area.h * 0.5F);
+  r.frame(4);
+  check(background() == before, "plot background: the same colour with the pointer over it");
+  press(r.ui, r.clock);
+  r.frame(4);
+  check(background() == before, "plot background: and while it is pressed");
+  release(r.ui, r.clock);
+  r.frame(2);
+}
+
 // The view of a plot moves with a spring: the window must be asked for frames until it rests
 // (the flag was set before _finish() rebuilt it, so an idle host never drew the animation).
 void test_plot_view_wakes_host() {
@@ -17151,6 +17179,7 @@ int main() {
   test_plot_axis_zoom();
   test_plot_legend();
   test_plot_view_wakes_host();
+  test_plot_background_keeps_colour();
   test_disabled();
   test_style_overrides();
   test_style_new_controls();
