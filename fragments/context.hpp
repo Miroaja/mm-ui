@@ -1271,6 +1271,9 @@ struct interaction {
   bool middle_clicked{false};
   vec2 at{};             // the pointer when the right or middle click was made
   modifiers mods{};      // held at the press or the click (set with `pressed` and `clicked`)
+  // The wheel over this node in this frame (summed, in notches: y positive is up, x positive is right). Only an
+  // interactive node gets it, the one on top at the pointer. Scroll regions and plots under it still scroll.
+  vec2 scrolled{};
 
   // `if (ui.button("ok")) ...` is a click.
   [[nodiscard]] explicit operator bool() const noexcept { return clicked; }
@@ -1854,6 +1857,9 @@ public:
   [[nodiscard]] bool wants_pointer() const noexcept {
     return _over_ui || _active != 0U;
   }
+  // True while the pointer is inside the window (any place of it, also over
+  // no node); false after the pointer left and before it first moved.
+  [[nodiscard]] bool pointer_inside() const noexcept { return _pointer_valid; }
   [[nodiscard]] bool had_misuse() const noexcept { return _misuse; }
   // Two nodes with the same id in the last frame: siblings with the same name
   // share their state (hover, animation, scroll offset). Checked in builds
@@ -3995,7 +4001,7 @@ private:
 
   // `clicks` of a step is the step: minus or plus, 5 times it with shift.
   enum class _result_kind : std::uint8_t {
-    pressed, released, clicked, step, page, right_clicked, middle_clicked, step_x, step_y
+    pressed, released, clicked, step, page, right_clicked, middle_clicked, step_x, step_y, scrolled
   };
 
   struct _result {
@@ -12696,6 +12702,9 @@ MM_UI_INLINE void context::_on_wheel(vec2 delta, modifiers mods, double time) {
   if (!top.found) {
     return;
   }
+  if (top.interactive) {
+    _results.push_back({top.id, _result_kind::scrolled, 0, delta, mods});
+  }
   std::vector<id_type> chain;
   {
     auto at = std::int32_t{-1};
@@ -13292,6 +13301,9 @@ MM_UI_INLINE auto context::_interaction(id_type id, bool off) -> interaction {
         case _result_kind::middle_clicked:
           result.middle_clicked = true;
           result.at = entry.at;
+          break;
+        case _result_kind::scrolled:
+          result.scrolled = result.scrolled + entry.at;
           break;
       }
       _delivered = true;

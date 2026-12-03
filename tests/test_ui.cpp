@@ -11838,6 +11838,66 @@ void test_reading_by_name_and_id() {
   check(!ui.had_misuse(), "reading by id: no misuse");
 }
 
+// `interaction::scrolled`: the wheel over the interactive node on top, summed in a frame.
+void test_pointer_inside() {
+  clock_t_ clock;
+  context ui;
+  auto frame = [&] { ui.frame(clock.tick(), {300.0F, 200.0F}, 1.0F, [&] { ui.box({.width = px(50.0F), .height = px(50.0F)}); }); };
+  frame();
+  check(!ui.pointer_inside(), "pointer_inside: false before the pointer moved");
+  move_to(ui, clock, 250.0F, 150.0F);
+  frame();
+  check(ui.pointer_inside() && !ui.wants_pointer(), "pointer_inside: true over no node");
+  ui.push(pointer_left{}, clock.now);
+  frame();
+  check(!ui.pointer_inside(), "pointer_inside: false after the pointer left");
+}
+
+void test_wheel_over_node() {
+  clock_t_ clock;
+  context ui;
+  vec2 got_a{};
+  vec2 got_b{};
+  auto frames = 0;
+  auto frame = [&] {
+    ++frames;
+    ui.frame(clock.tick(), {300.0F, 200.0F}, 1.0F, [&] {
+      ui.box({.id = "a", .width = px(100.0F), .height = px(100.0F), .floating = true, .offset = {20.0F, 20.0F},
+              .interactive = true, .layout_motion = motion::none});
+      ui.box({.id = "b", .width = px(60.0F), .height = px(60.0F), .floating = true, .offset = {200.0F, 20.0F},
+              .layout_motion = motion::none});
+      auto const ra = ui.interaction_of("a");
+      auto const rb = ui.interaction_of("b");
+      got_a = got_a + ra.scrolled;
+      got_b = got_b + rb.scrolled;
+    });
+  };
+  frame();
+  frame();
+  move_to(ui, clock, 50.0F, 50.0F);
+  frame();
+  got_a = got_b = {};
+  ui.push(wheel_scrolled{{0.0F, 1.0F}}, clock.now);
+  ui.push(wheel_scrolled{{0.5F, 2.0F}}, clock.now);
+  frame();
+  check(near(got_a.y, 3.0F, 0.001F) && near(got_a.x, 0.5F, 0.001F), "scrolled: the wheel over an interactive node, summed in the frame");
+  got_a = {};
+  frame();
+  check(near(got_a.x, 0.0F, 0.001F) && near(got_a.y, 0.0F, 0.001F), "scrolled: one-shot, gone in the next frame");
+  move_to(ui, clock, 220.0F, 40.0F);
+  frame();
+  got_a = got_b = {};
+  ui.push(wheel_scrolled{{0.0F, -1.0F}}, clock.now);
+  frame();
+  check(near(got_b.y, 0.0F, 0.001F) && near(got_a.y, 0.0F, 0.001F), "scrolled: a node that is not interactive gets nothing");
+  move_to(ui, clock, 280.0F, 190.0F);
+  frame();
+  got_a = got_b = {};
+  ui.push(wheel_scrolled{{0.0F, -1.0F}}, clock.now);
+  frame();
+  check(near(got_a.y, 0.0F, 0.001F), "scrolled: the pointer elsewhere gives nothing");
+}
+
 void test_right_click() {
   clock_t_ clock;
   context ui;
@@ -17240,6 +17300,8 @@ int main() {
   test_anchor_place();
   test_anchor();
   test_right_click();
+  test_wheel_over_node();
+  test_pointer_inside();
   test_reading_by_name_and_id();
   test_region_floor();
   test_hover_text();
