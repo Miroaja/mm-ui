@@ -152,7 +152,8 @@ struct aspect_style {
 
 // The node gives up space when its children do not fit in it (row and column
 // only, along the main axis of its parent), in proportion to weight * size,
-// down to its minimum content size. See ui_layout.hpp.
+// down to its minimum content size. A node that clips can give up all of its
+// content, down to its padding (and its min). See ui_layout.hpp.
 struct shrink_style {
   float weight{1.0F};
 };
@@ -12034,6 +12035,7 @@ MM_UI_INLINE void context::_add_ext(layout_node& node, node_options const& optio
   }
   if (options.shrink) {
     ext.shrink = options.shrink->weight;
+    ext.clips = options.clip;
   }
   if (wrap) {
     ext.wrap = true;

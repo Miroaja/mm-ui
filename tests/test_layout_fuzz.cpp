@@ -138,6 +138,7 @@ void add_features(tree& t, rng& r, std::int32_t index, int features) {
   }
   if (r.chance(features)) {
     e.shrink = r.chance(10) ? 0.0F : r.unit() * 3.0F;
+    e.clips = r.chance(30);
     any = true;
   }
   if (r.chance(features / 2)) {
@@ -514,7 +515,9 @@ struct reference {
     if (ext(i) != nullptr && ext(i)->shrink > 0.0F) {
       for (int a = 0; a < 2; ++a) {
         double content = 0.0;
-        if (n.first_child == no_node) {
+        if (ext(i)->clips) {
+          content = 0.0;  // the content is cut: only the padding is left
+        } else if (n.first_child == no_node) {
           content = static_cast<double>(a == 0 ? n.content.x : n.content.y);
         } else {
           auto const main = n.spec.direction == axis::row ? 0 : 1;

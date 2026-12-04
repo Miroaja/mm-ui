@@ -52,7 +52,9 @@
 //              of the base size and max(min, min-content). The min-content
 //              size of a node is its content and padding, with shrinking
 //              children at their floors. Grow children with shrink use the
-//              floor as their minimum.
+//              floor as their minimum. A shrinking row, column or leaf that
+//              clips (`clips`) cuts its content: its min-content size is its
+//              padding, as with overflow: hidden in CSS.
 //   wrap       Row and column. Children go to the next line when the next
 //              one would not fit in the inner main size (an item is always
 //              put on an empty line). `justify` and `align_items` work for
@@ -133,6 +135,7 @@ struct layout_ext {
   float aspect{0.0F};  // width / height, <= 0: off
   aspect_follow follow{aspect_follow::height};
   float shrink{0.0F};  // weight, <= 0: off
+  bool clips{false};   // shrink: the content is cut, min-content is the padding
   bool wrap{false};
   bool grid{false};
   alignment line_align{alignment::start};  // wrap: lines in the cross space
@@ -418,7 +421,8 @@ private:
       node.fit_size = {content_x + node.spec.padding.horizontal(),
                        content_y + node.spec.padding.vertical()};
       if (x != nullptr && x->shrink > 0.0F) {
-        x->min_size = _min_content<E>(nodes, node);
+        x->min_size = x->clips ? vec2{node.spec.padding.horizontal(), node.spec.padding.vertical()}
+                               : _min_content<E>(nodes, node);
       }
     }
   }
